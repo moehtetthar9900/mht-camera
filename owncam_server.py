@@ -626,14 +626,14 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.close_connection = True
 
-    def _serve_static(self, name):
+    def _serve_static(self, name, ctype="text/html; charset=utf-8", extra=None):
         path = os.path.join(STATIC_DIR, name)
         try:
             with open(path, "rb") as f:
                 data = f.read()
         except OSError:
             return self._send(404, "not found", "text/plain")
-        self._send(200, data, "text/html; charset=utf-8")
+        self._send(200, data, ctype, extra)
 
     # -- GET ---------------------------------------------------------------
     def do_GET(self):
@@ -642,6 +642,23 @@ class Handler(BaseHTTPRequestHandler):
 
         if path in ("/", "/phone", "/phone.html"):
             return self._serve_static("phone.html")
+
+        # --- PWA assets (public, no auth) --------------------------------
+        if path == "/manifest.json":
+            return self._serve_static("manifest.json", "application/manifest+json; charset=utf-8")
+
+        if path == "/sw.js":
+            return self._serve_static("sw.js", "text/javascript; charset=utf-8", {
+                "Service-Worker-Allowed": "/",
+            })
+
+        if path in ("/icon-192.png", "/icon-512.png", "/icon-maskable-512.png",
+                    "/apple-touch-icon.png", "/favicon.png", "/favicon.ico"):
+            name = "favicon.png" if path == "/favicon.ico" else path.lstrip("/")
+            return self._serve_static(name, "image/png")
+
+        if path == "/offline":
+            return self._serve_static("offline.html")
 
         if path == "/auth/config":
             return self._json({

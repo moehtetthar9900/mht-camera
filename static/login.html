@@ -41,6 +41,21 @@ input:focus{border-color:var(--blue);box-shadow:0 0 0 3px rgba(79,142,247,.15)}
 .spin{width:15px;height:15px;border:2px solid #cbd5e1;border-top-color:#4f8ef7;border-radius:50%;animation:sp .7s linear infinite}
 @keyframes sp{to{transform:rotate(360deg)}}
 </style>
+<link rel="manifest" href="/manifest.json">
+<meta name="theme-color" content="#080b14">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="MHT Camera">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<link rel="icon" href="/favicon.png" type="image/png">
+<script>
+if ('serviceWorker' in navigator) {
+  window.addEventListener('load', function () {
+    navigator.serviceWorker.register('/sw.js', { scope: '/' }).catch(function () {});
+  });
+}
+</script>
 </head>
 <body>
 <div class="card">

@@ -94,6 +94,21 @@ body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 -apple-system,
 .evrow.snapshot .evk{color:var(--ok)}
 .evrow.auto .evk{color:var(--accent)}
 </style>
+<link rel="manifest" href="/manifest.json">
+<meta name="theme-color" content="#080b14">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="MHT Camera">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<link rel="icon" href="/favicon.png" type="image/png">
+<script>
+if ('serviceWorker' in navigator) {
+  window.addEventListener('load', function () {
+    navigator.serviceWorker.register('/sw.js', { scope: '/' }).catch(function () {});
+  });
+}
+</script>
 </head>
 <body>
 <div class="top">
@@ -104,6 +119,7 @@ body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 -apple-system,
   </div>
   <div class="spacer"></div>
   <button id="sound" class="pill" type="button">🔔 Sound OFF</button>
+  <button id="install" class="pill" type="button" hidden>📲 Install</button>
   <div class="sum" id="summary">ရှာနေသည်...</div>
   <a class="pill" href="/logout" style="text-decoration:none">Logout</a>
 </div>
@@ -426,6 +442,24 @@ body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 -apple-system,
 
   poll();
   setInterval(poll, 1200);
+})();
+</script>
+<script>
+(function () {
+  var btn = document.getElementById('install');
+  var deferred = null;
+  window.addEventListener('beforeinstallprompt', function (e) {
+    e.preventDefault();
+    deferred = e;
+    btn.hidden = false;
+  });
+  btn.addEventListener('click', function () {
+    if (!deferred) return;
+    deferred.prompt();
+    deferred.userChoice.then(function () { deferred = null; btn.hidden = true; });
+  });
+  window.addEventListener('appinstalled', function () { btn.hidden = true; });
+  if (window.matchMedia('(display-mode: standalone)').matches) btn.hidden = true;
 })();
 </script>
 </body>
