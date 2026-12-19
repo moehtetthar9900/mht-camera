@@ -139,6 +139,20 @@ Browser မှာ `https://127.0.0.1:8443/viewer` ဖွင့်ပါ → cert
 
 ---
 
+### Cloudflare Tunnel နဲ့ တင်ထားတဲ့ setup (လက်ရှိ live)
+
+`mhtcamera.callmekoko.cv` → Cloudflare Tunnel → VPS ရဲ့ `127.0.0.1:8443` (port 8443 ကို internet မှာ မဖွင့်ထားဘူး)
+
+| အချက် | တန်ဖိုး |
+|---|---|
+| Phone URL | `https://mhtcamera.callmekoko.cv/?t=<TOKEN>` |
+| Server | `/opt/mht-camera` · systemd `owncam.service` · `--bind 127.0.0.1 --public-ip mhtcamera.callmekoko.cv --public-port 443` |
+| Tunnel ingress | `mhtcamera.callmekoko.cv → https://127.0.0.1:8443` (`noTLSVerify: true`) |
+| Viewer | SSH tunnel ကနေပဲ — `ssh -L 8443:127.0.0.1:8443 root@VPS` → `https://127.0.0.1:8443/viewer` |
+
+**ဘာကြောင့် viewer ကို tunnel ကနေ မရအောင် ကာထားလဲ:** cloudflared က `127.0.0.1` ကနေ ချိတ်တာမို့ `_local_only()` က tunnel request ကိုပါ localhost လို့ မှားယွင်းယူဆနိုင်တယ်။
+ဒါကြောင့် `CF-Connecting-IP` / `CF-Ray` / `Cdn-Loop` header ပါလာရင် local မဟုတ်ဘူးလို့ သတ်မှတ်ထားတယ် → viewer/status/live/config တွေ public ကနေ 403 ပြန်တယ်။
+
 ## VPS ပေါ်မှာ run နည်း
 
 Server က Python stdlib ပဲသုံးလို့ VPS ပေါ်မှာ တိုက်ရိုက် run လို့ရတယ်။ ဒါပေမယ့် သတိထားရမယ့်အချက် ၃ ခု ရှိတယ် —
