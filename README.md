@@ -1,13 +1,13 @@
-# MHT Camera — WiFi CCTV viewer (v4) · ကိုယ်ပိုင် WiFi ပေါ်က CCTV / ဖုန်း camera ကို လှမ်းကြည့်တဲ့ Tool
+# MHT Camera — WiFi CCTV viewer (v5) · ကိုယ်ပိုင် WiFi ပေါ်က CCTV / ဖုန်း camera ကို လှမ်းကြည့်တဲ့ Tool
 
 > **ဒီ folder = `mht-camera (2)` — MacBook အတွက် ဆက်လုပ်တဲ့ မိတ္တူ။**
 > အရင် လုပ်ခဲ့သမျှ (v1–v3, Firebase, PWA, VPS/Cloudflare setup) ကို `../mht-camera (1)/` မှာ
 > ပြောင်းမထားဘဲ သိမ်းထားတယ်။ ဒီ folder က (1) ကို ပွားထားတာ ဖြစ်လို့ အားလုံး ပါပြီ။
 >
-> **အသစ်ထည့်ထားတာ (MacBook):** `lan_scan.py` — WiFi ပေါ်က device / IP camera ရှာပေးတဲ့ script
-> (အောက်မှာ "MacBook — LAN scan" ကို ကြည့်ပါ)
+> **အသစ်ထည့်ထားတာ (v5):** camera နာမည်/အခန်း ပြင်ခြင်း + **▦ Camera wall** (multi-camera grid)
+> + remote access လမ်းညွှန် (`deploy/README-remote.md`) — အောက်မှာ "v5" section ကြည့်ပါ
 
-## 🎯 WiFi CCTV Tool — v4 (အခု site ရဲ့ အဓိက လုပ်ငန်းတာဝန်)
+## 🎯 WiFi CCTV Tool — v5 (အခု site ရဲ့ အဓိက လုပ်ငန်းတာဝန်)
 
 အခုကစပြီး ဒီ site က **WiFi တူတဲ့ CCTV (IP camera) တွေကို ကြည့်တဲ့ tool** ဖြစ်ပါတယ်။
 ဖုန်း camera (OwnCam) လမ်းကြောင်းက ဆက်ရှိပေမယ့် ဇာတ်ကောင်က CCTV ပါ။
@@ -34,6 +34,8 @@
 | **ကိုယ်တိုင်ထည့်ခြင်း** | panel က RTSP URL အကွက်မှာ `rtsp://user:pass@192.168.1.64:554/…` ထည့် → ထည့်မယ် |
 | **သိမ်းထားခြင်း** | ချိတ်ထားတဲ့ camera တွေ `cctv.json` (0600) မှာ သိမ်း → server restart ရင် အလိုအလျောက် ပြန်ချိတ် (`--no-cctv` နဲ့ ပိတ်နိုင်) |
 | **ဖျက်ခြင်း** | row က **ဖျက်မယ်** → worker ရပ်၊ `cctv.json` ကနေ ဖျက် |
+| **နာမည် / အခန်း ပြင်ခြင်း** | row က **✎** → နာမည် (ဥပမာ `Gate Cam`) + အခန်း/နေရာ (ဥပမာ `ရှေ့ခန်း`) → **သိမ်းမယ်**။ `cctv.json` မှာ သိမ်း၊ tile/wall/list အားလုံးမှာ ချက်ချင်း ပြောင်း |
+| **▦ Camera wall** | ချိတ်ထားတဲ့ camera အားလုံးကို grid (၂/၃/၄ ကော်လံ) နဲ့ တစ်ချိန်တည်း ကြည့်။ tile နှိပ်ရင် အဲ့ camera ကို ရွေးပြီး stage ကို ပို့ |
 
 **Endpoint အသစ်များ (အားလုံး login လိုတယ်)**
 
@@ -42,6 +44,7 @@
 | GET | `/cctv/scan` | စကင်နေ အခြေအနေ (`running`, `stage`, `progress`, `found`) + ချိတ်ထားတဲ့ camera စာရင်း (`cams`) + `ffmpeg` ရှိမရှိ |
 | POST | `/cctv/scan` | စကင်န စရန် (background) |
 | POST | `/cctv/add?ip=&user=&pass=&vendor=&name=&url=&path=` | camera ထည့်/ချိတ် (url မပေးရင် candidate path တွေ အလိုအလျောက်စမ်း) |
+| POST | `/cctv/rename?id=&name=&room=` | နာမည် / အခန်း ပြောင်း (`cctv.json` မှာ သိမ်း) |
 | POST | `/cctv/remove?id=` | ဖျက် |
 | POST | `/cctv/test?url=` | URL တစ်ခု အလုပ်လုပ်မလုပ် ffmpeg နဲ့ ၁ frame စမ်း |
 
@@ -62,6 +65,38 @@ Phone owner (သင်ကိုယ်တိုင်) က "▶ စတင်ပ�
 [ ဖုန်း browser ]  --HTTPS (JPEG frames, token)-->  [ owncam_server.py (PC) ]  <-- viewer (127.0.0.1 only)
   phone.html                                          RAM only, disk မသိမ်း          viewer.html
 ```
+
+### v5 — နာမည်/အခန်း + Camera wall + Remote
+
+**၁။ နာမည် / အခန်း (room)**
+
+- Viewer → ချိတ်ထားတဲ့ camera row က **✎** → `နာမည်` + `အခန်း/နေရာ` → **သိမ်းမယ်**
+- Server: `POST /cctv/rename?id=cctv-192-168-1-64&name=Gate+Cam&room=ရှေ့ခန်း`
+- `cctv.json` မှာ `name` + `room` သိမ်း → restart ရင်လည်း ကျန်တယ်
+- `/status` ရဲ့ device record မှာ `name` + `room` ပါလာ → rail card, stage title, wall label အားလုံး ပြောင်း
+- အခန်း tag က list row မှာ chip အနေနဲ့ ပေါ် (ဥပမာ `ရှေ့ခန်း`)
+
+**၂။ ▦ Camera wall (multi-camera grid)**
+
+- **WiFi CCTV** panel က **▦ Camera wall** ခလုတ် → ချိတ်ထားတဲ့ camera အားလုံး တစ်ချိန်တည်း
+- ကော်လံ ၂ / ၃ / ၄ ရွေး (`localStorage` မှတ်) · mobile မှာ ၂ ကော်လံ
+- tile တစ်ခုချင်း `/live?id=…` MJPEG — camera ရဲ့ stream ကို နောက်တစ်ခေါက် မဖွင့်ဘဲ ရှိပြီးသား
+  frame ကို ပဲ ဖတ်တယ် (worker က RAM ထဲ ထားပြီးသား)
+- offline camera ကို မှောင်ပြီး `stream မလာသေးပါ` ပြ · tile နှိပ်ရင် အဲ့ camera ကို ရွေး → wall ပိတ် → stage
+- wall ဖွင့်ထားတာ မှတ်ထား (`mhtcam.wall`) → reload ရင် ပြန်ပွင့်နေ
+
+**၃။ Remote access (အိမ်အပြင်က ကြည့်ချင်ရင်)**
+
+`deploy/README-remote.md` မှာ နည်းလမ်း ၃ ခု အဆင့်လိုက် —
+
+| နည်းလမ်း | လိုတာ | အတိုချုပ် |
+|---|---|---|
+| Cloudflare Tunnel | မလို (အခမဲ့) | `cloudflared tunnel --url http://127.0.0.1:8443` → HTTPS URL |
+| VPS + reverse SSH + Caddy | VPS + ဒိုမိန်း | `tunnel-reverse-ssh.sh` + `deploy/Caddyfile` |
+| Tailscale | app တစ်ခု | `https://100.x.x.x:8443` (internet ပေါ် မပေါ်) |
+
+Server ဘက်က ပြင်ထားတာ: `/live` မှာ `X-Accel-Buffering: no` header ထည့် (nginx buffer မလုပ်အောင်)၊
+Cloudflare header (`CF-Connecting-IP`) ကို `_client_ip()` က ဖတ်ပြီးသား၊ `--public-ip` / `--public-port` ကလည်း ရှိပြီးသား။
 
 ### Google Sign-In (Firebase) — admin allowlist
 
@@ -229,7 +264,10 @@ IP              MAC               VENDOR           KIND          DETAIL
 | File | အလုပ်လုပ်ပုံ |
 |---|---|
 | `lan_scan.py` | MacBook/Linux ကနေ WiFi ပေါ်က device + IP camera ရှာတဲ့ script (stdlib only) |
-| `cctv.json` | ချိတ်ထားတဲ့ RTSP camera စာရင်း (runtime — git မတင်၊ 0600) |
+| `cctv.json` | ချိတ်ထားတဲ့ RTSP camera စာရင်း — name / room / url (runtime — git မတင်၊ 0600) |
+| `deploy/README-remote.md` | အိမ်အပြင်က ကြည့်ရန် လမ်းညွှန် — Cloudflare Tunnel / VPS+SSH+Caddy / Tailscale + လုံခြုံရေး checklist |
+| `deploy/Caddyfile` · `deploy/nginx-owncam.conf` | VPS reverse proxy (MJPEG buffer ပိတ်၊ HTTPS) |
+| `deploy/tunnel-reverse-ssh.sh` · `deploy/local.mhtcam.tunnel.plist` | Mac → VPS reverse SSH tunnel (autossh / launchd) |
 | `owncam_server.py` | PC ပေါ်မှာ run တဲ့ HTTPS server — ဖုန်း page နဲ့ viewer page ကို serve၊ frame တွေလက်ခံပြီး MJPEG stream ပြန်ပို့ |
 | `static/phone.html` | ဖုန်း browser မှာဖွင့်တဲ့ page — camera ဖွင့်/ရပ်၊ ရှေ့/နောက်ကင်မရာ၊ အရည်အသွေး၊ fps ရွေးလို့ရ |
 | `static/viewer.html` | PC မှာဖွင့်တဲ့ viewer — live tile, motion alert/sound, ● Record, auto on motion, snapshot, fullscreen, recordings list |

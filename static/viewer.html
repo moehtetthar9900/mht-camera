@@ -276,13 +276,42 @@ section h2 span{font-size:11.5px;color:var(--faint);font-weight:600;letter-spaci
   .camrow input{border:1px solid var(--line);background:rgba(255,255,255,.8);border-radius:10px;
     padding:6px 9px;font-size:12px;width:96px;color:var(--ink)}
   .camrow input:focus{outline:none;border-color:rgba(139,109,255,.6)}
-  .camrow .btn{padding:7px 12px;font-size:12px}
+  .camrow .btn{padding:7px 12px;font-size:12px;flex:none;white-space:nowrap}
   .camrow.off{opacity:.62}
   .camrow .cerr{flex-basis:100%;font-size:11px;color:#c8473e;word-break:break-word}
   .camrow .cerr.ok{color:#1f8a61}
   .dev .kindbadge{position:absolute;top:8px;right:8px;font-size:9px;letter-spacing:.5px;padding:2px 6px;
     border-radius:999px;background:rgba(53,196,138,.16);border:1px solid rgba(53,196,138,.4);color:#1f8a61;display:none}
   .dev.cctv .kindbadge{display:block}
+  /* ---------- camera wall (multi-camera grid) ---------- */
+  .wallsec{margin-bottom:14px}
+  .wall-head{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:10px}
+  .wall-head h2{margin:0}
+  .wall-head .spacer{flex:1}
+  .seg{display:flex;gap:4px;border:1px solid var(--line);border-radius:12px;padding:3px;background:rgba(255,255,255,.5)}
+  .seg button{border:0;background:transparent;border-radius:9px;padding:5px 10px;font-size:12px;font-weight:700;color:var(--muted);cursor:pointer}
+  .seg button.on{background:rgba(139,109,255,.18);color:var(--ink)}
+  .wall{display:grid;gap:8px;grid-template-columns:repeat(2,minmax(0,1fr))}
+  .wtile{position:relative;border-radius:16px;overflow:hidden;background:#141220;aspect-ratio:16/10;
+    cursor:pointer;border:1px solid var(--line);box-shadow:0 16px 34px -26px rgba(60,40,120,.9)}
+  .wtile img{width:100%;height:100%;object-fit:cover;display:block}
+  .wtile.off img{opacity:.18}
+  .wtile .wmsg{position:absolute;inset:0;display:none;align-items:center;justify-content:center;
+    color:#cfc7e8;font-size:12px;pointer-events:none}
+  .wtile.off .wmsg{display:flex}
+  .wtile .wlab{position:absolute;left:9px;right:9px;bottom:8px;display:flex;align-items:center;gap:6px;
+    font-size:11.5px;font-weight:700;color:#fff;text-shadow:0 1px 8px rgba(0,0,0,.85);pointer-events:none;
+    min-width:0}
+  .wtile .wname{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+  .wtile .wdot{width:7px;height:7px;border-radius:50%;background:#35c48a;flex:none}
+  .wtile.off .wdot{background:#f0736a}
+  .wtile .wroom{font-size:10px;font-weight:600;padding:1px 7px;border-radius:999px;flex:none;
+    background:rgba(0,0,0,.5);color:#e8e2ff;text-shadow:none}
+  /* rename row inside the added-camera list */
+  .ceditbox{flex-basis:100%;display:none;gap:8px;align-items:center;flex-wrap:wrap}
+  .ceditbox.show{display:flex}
+  .ceditbox input{flex:1;min-width:110px}
+  .camrow .tag.room{color:#5b3fd6;border-color:rgba(139,109,255,.45);background:rgba(139,109,255,.12)}
 /* ---------- mobile ---------- */
 @media (max-width:640px){
   .wrap{padding:12px 11px 0}
@@ -293,6 +322,8 @@ section h2 span{font-size:11.5px;color:var(--faint);font-weight:600;letter-spaci
   .hero{padding:16px 16px;border-radius:24px}
   .hero h2{font-size:25px}
   .stage{padding:11px;border-radius:26px}
+  .wall{gap:6px}
+  .wtile .wlab{font-size:10.5px}
   .ctrls .btn{flex:1;justify-content:center;padding:11px 10px}
   section{padding:14px 14px;border-radius:24px}
 }
@@ -335,6 +366,7 @@ section h2 span{font-size:11.5px;color:var(--faint);font-weight:600;letter-spaci
     <h2>📷 WiFi CCTV <span id="cctvCount"></span></h2>
     <div class="crow">
       <button class="btn primary" id="cctvScanBtn" type="button">WiFi စကင်မယ်</button>
+      <button class="btn" id="wallBtn" type="button" title="camera အားလုံးကို တစ်ချိန်တည်း ကြည့်ရန်">▦ Camera wall</button>
       <div class="fld" style="min-width:200px">
         <label>RTSP URL (ကိုယ်တိုင်ထည့်ရန်)</label>
         <input id="cctvUrl" placeholder="rtsp://user:pass@192.168.1.64:554/..." autocomplete="off">
@@ -344,6 +376,20 @@ section h2 span{font-size:11.5px;color:var(--faint);font-weight:600;letter-spaci
     <div class="cres" id="cctvMsg"></div>
     <div class="camlist" id="cctvList"></div>
     <div class="camlist" id="cctvAdded"></div>
+  </section>
+
+  <section class="wallsec glass" id="wallSec" style="display:none">
+    <div class="wall-head">
+      <h2>▦ Camera wall <span id="wallCount"></span></h2>
+      <div class="spacer"></div>
+      <div class="seg" id="wallSeg">
+        <button data-cols="2" type="button" class="on">2</button>
+        <button data-cols="3" type="button">3</button>
+        <button data-cols="4" type="button">4</button>
+      </div>
+      <button class="btn" id="wallClose" type="button">ပိတ်မယ်</button>
+    </div>
+    <div class="wall" id="wall"></div>
   </section>
 
   <div class="rail" id="rail"></div>
@@ -504,12 +550,19 @@ section h2 span{font-size:11.5px;color:var(--faint);font-weight:600;letter-spaci
     return el;
   }
 
+  function devTitle(d) {
+    if (d.kind !== 'cctv') return d.id;
+    if (d.name) return d.name;
+    return ((d.vendor || 'CCTV') + ' ' + (d.ip || '')).trim();
+  }
+
   function updateCard(el, d) {
     el.classList.toggle('cctv', d.kind === 'cctv');
-    el.querySelector('.dname').textContent = d.kind === 'cctv' ? (d.vendor || 'CCTV') + ' ' + (d.ip || '') : d.id;
-    el.querySelector('.dmeta').textContent = d.online
+    el.querySelector('.dname').textContent = devTitle(d);
+    el.querySelector('.ini').textContent = initials(devTitle(d));
+    el.querySelector('.dmeta').textContent = (d.room ? d.room + ' · ' : '') + (d.online
       ? d.fps + ' fps · ' + d.w + '×' + d.h
-      : 'offline · ' + d.last_seen_ago + 's';
+      : 'offline · ' + d.last_seen_ago + 's');
     el.classList.toggle('online', !!d.online);
     el.classList.toggle('off', !d.online);
     el.classList.toggle('motion', !!d.motion_recent);
@@ -527,9 +580,11 @@ section h2 span{font-size:11.5px;color:var(--faint);font-weight:600;letter-spaci
     var d = pickDevice();
     if (!d) { stage.style.display = 'none'; return; }
     stage.style.display = 'block';
-    sName.textContent = d.kind === 'cctv' ? ((d.vendor || 'CCTV') + ' · ' + (d.ip || '')) : d.id;
+    sName.textContent = devTitle(d);
     var meta = d.w + '×' + d.h + ' · ' + d.fps + ' fps · ' +
       (d.online ? d.last_seen_ago + 's ago' : 'offline');
+    if (d.room) meta += ' · ' + d.room;
+    if (d.ip) meta += ' · ' + d.ip;
     if (d.net) meta += ' · ' + d.net;
     sMeta.textContent = meta;
 
@@ -826,7 +881,7 @@ section h2 span{font-size:11.5px;color:var(--faint);font-weight:600;letter-spaci
 
   function renderAdded(cams) {
     var sig = JSON.stringify(cams.map(function (c) {
-      return [c.id, c.online, c.frames, c.error, c.url];
+      return [c.id, c.online, c.frames, c.error, c.url, c.name, c.room];
     }));
     if (sig === addedSig) return;
     addedSig = sig;
@@ -837,9 +892,16 @@ section h2 span{font-size:11.5px;color:var(--faint);font-weight:600;letter-spaci
         : '<span class="tag">ချိတ်နေသည်…</span>';
       return '<div class="camrow" data-id="' + esc(c.id) + '">' +
         '<span class="cip">' + esc(c.name || c.ip) + '</span>' + st +
+        (c.room ? '<span class="tag room">' + esc(c.room) + '</span>' : '') +
         '<span class="cmeta">' + esc(c.url) + (c.error ? '<small>' + esc(c.error) + '</small>' : '') + '</span>' +
         '<button class="btn cview" type="button">ကြည့်မယ်</button>' +
-        '<button class="btn danger cdel" type="button">ဖျက်မယ်</button></div>';
+        '<button class="btn cedit" type="button" title="နာမည် / အခန်း ပြင်ရန်">✎</button>' +
+        '<button class="btn danger cdel" type="button">ဖျက်မယ်</button>' +
+        '<div class="ceditbox">' +
+          '<input class="cname" placeholder="နာမည် (ဥပမာ Gate)" value="' + esc(c.name || '') + '" autocomplete="off">' +
+          '<input class="croom" placeholder="အခန်း / နေရာ (ဥပမာ ရှေ့ခန်း)" value="' + esc(c.room || '') + '" autocomplete="off">' +
+          '<button class="btn primary csave" type="button">သိမ်းမယ်</button>' +
+        '</div></div>';
     }).join('');
     Array.prototype.forEach.call(cctvAdded.querySelectorAll('.cview'), function (b) {
       b.addEventListener('click', function () {
@@ -847,6 +909,34 @@ section h2 span{font-size:11.5px;color:var(--faint);font-weight:600;letter-spaci
         try { localStorage.setItem('mhtcam.selected', selected); } catch (e) {}
         renderSelection();
         if (stage.scrollIntoView) stage.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      });
+    });
+    Array.prototype.forEach.call(cctvAdded.querySelectorAll('.cedit'), function (b) {
+      b.addEventListener('click', function () {
+        var box = b.closest('.camrow').querySelector('.ceditbox');
+        box.classList.toggle('show');
+        if (box.classList.contains('show')) box.querySelector('.cname').focus();
+      });
+    });
+    Array.prototype.forEach.call(cctvAdded.querySelectorAll('.csave'), function (b) {
+      b.addEventListener('click', async function () {
+        var row = b.closest('.camrow');
+        var id = row.getAttribute('data-id');
+        var nm = row.querySelector('.cname').value.trim();
+        var rm = row.querySelector('.croom').value.trim();
+        b.disabled = true; b.textContent = 'သိမ်းနေသည်…';
+        try {
+          var r = await fetch('/cctv/rename?id=' + encodeURIComponent(id) +
+            '&name=' + encodeURIComponent(nm) + '&room=' + encodeURIComponent(rm),
+            { method: 'POST', cache: 'no-store' });
+          var d = await r.json();
+          if (!d.ok) throw new Error(d.error || ('HTTP ' + r.status));
+          addedSig = ''; cctvSig = ''; wallIds = '';
+          pollCctv();
+        } catch (e) {
+          cmsg('<span class="bad">မသိမ်းနိုင်ပါ: ' + esc(e.message || e) + '</span>');
+          b.disabled = false; b.textContent = 'သိမ်းမယ်';
+        }
       });
     });
     Array.prototype.forEach.call(cctvAdded.querySelectorAll('.cdel'), function (b) {
@@ -862,13 +952,101 @@ section h2 span{font-size:11.5px;color:var(--faint);font-weight:600;letter-spaci
     });
   }
 
+  // ---------- camera wall (grid) ----------
+  var wallSec = $('wallSec'), wall = $('wall'), wallBtn = $('wallBtn'), wallClose = $('wallClose');
+  var wallCount = $('wallCount'), wallSeg = $('wallSeg');
+  var wallOpen = false, wallIds = '', wallTiles = {}, lastCams = [];
+  try { wallOpen = localStorage.getItem('mhtcam.wall') === '1'; } catch (e) {}
+
+  function wallCols(n) {
+    if (!n) { try { n = parseInt(localStorage.getItem('mhtcam.wallcols') || '2', 10) || 2; } catch (e) { n = 2; } }
+    if ([2, 3, 4].indexOf(n) < 0) n = 2;
+    // ဖုန်း screen မှာ ၃–၄ ကော်လံ ကျပ်လွန်းလို့ ၂ ကော်လံပဲ ပြ (label တွေ မထပ်အောင်)
+    var eff = window.innerWidth < 620 ? Math.min(n, 2) : n;
+    wall.style.gridTemplateColumns = 'repeat(' + eff + ',minmax(0,1fr))';
+    Array.prototype.forEach.call(wallSeg.querySelectorAll('button'), function (b) {
+      b.classList.toggle('on', parseInt(b.getAttribute('data-cols'), 10) === n);
+    });
+    return n;
+  }
+
+  function renderWall(cams) {
+    if (!wallOpen) return;
+    var ids = cams.map(function (c) { return c.id + '|' + (c.name || '') + '|' + (c.room || ''); }).join(',');
+    if (ids !== wallIds) {
+      wallIds = ids;
+      wallCount.textContent = cams.length ? '(' + cams.length + ')' : '';
+      wallTiles = {};
+      if (!cams.length) {
+        wall.innerHTML = '<div class="rempty" style="grid-column:1/-1">camera မရှိသေးပါ — WiFi စကင်မယ် ကိုနှိပ်ပါ</div>';
+        return;
+      }
+      wall.innerHTML = '';
+      cams.forEach(function (c) {
+        var t = document.createElement('div');
+        t.className = 'wtile';
+        t.setAttribute('data-id', c.id);
+        t.innerHTML = '<img alt=""><div class="wmsg">stream မလာသေးပါ</div>' +
+          '<div class="wlab"><i class="wdot"></i><span class="wname"></span>' +
+          (c.room ? '<span class="wroom">' + esc(c.room) + '</span>' : '') + '</div>';
+        var img = t.querySelector('img');
+        img.src = '/live?id=' + encodeURIComponent(c.id) + '&ts=' + Date.now();
+        t.querySelector('.wname').textContent = c.name || c.ip;
+        t.addEventListener('click', function () { pickCam(c.id); });
+        wall.appendChild(t);
+        wallTiles[c.id] = t;
+      });
+    }
+    cams.forEach(function (c) {
+      var t = wallTiles[c.id];
+      if (t) t.classList.toggle('off', !c.online);
+    });
+  }
+
+  function pickCam(id) {
+    selected = id;
+    try { localStorage.setItem('mhtcam.selected', id); } catch (e) {}
+    renderSelection();
+    setWall(false);
+    if (stage.scrollIntoView) stage.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }
+
+  function setWall(on) {
+    wallOpen = !!on;
+    wallSec.style.display = wallOpen ? 'block' : 'none';
+    wallBtn.classList.toggle('primary', wallOpen);
+    try { localStorage.setItem('mhtcam.wall', wallOpen ? '1' : '0'); } catch (e) {}
+    wallIds = ''; wallTiles = {};
+    if (wallOpen) {
+      wallCols();
+      renderWall(lastCams);
+      if (wallSec.scrollIntoView) wallSec.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    } else {
+      wall.innerHTML = '';
+      wallCount.textContent = '';
+    }
+  }
+
+  wallBtn.addEventListener('click', function () { setWall(!wallOpen); });
+  wallClose.addEventListener('click', function () { setWall(false); });
+  Array.prototype.forEach.call(wallSeg.querySelectorAll('button'), function (b) {
+    b.addEventListener('click', function () {
+      var n = wallCols(parseInt(b.getAttribute('data-cols'), 10));
+      try { localStorage.setItem('mhtcam.wallcols', String(n)); } catch (e) {}
+    });
+  });
+  window.addEventListener('resize', function () { if (wallOpen) wallCols(); });
+  if (wallOpen) setWall(true);
+
   async function pollCctv() {
     try {
       var r = await fetch('/cctv/scan', { cache: 'no-store' });
       if (!r.ok) return;
       var d = await r.json();
       var scan = d.scan || {};
-      renderAdded(d.cams || []);
+      lastCams = d.cams || [];
+      renderAdded(lastCams);
+      renderWall(lastCams);
       if (!d.ffmpeg) {
         cmsg('<span class="warn">● ffmpeg မရှိပါ</span> — RTSP stream ဖွင့်ဖို့ Mac မှာ <code>brew install ffmpeg</code> လုပ်ပါ');
       }

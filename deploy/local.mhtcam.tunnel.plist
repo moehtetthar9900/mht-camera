@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  macOS launchd — tunnel ကို boot မှာ အလိုလို စပြီး ပြတ်ရင် ပြန်ချိတ်စေတဲ့ plist
+  သုံးနည်း:
+    1) အောက်က USER / VPS_IP / /Users/USER/mht-camera/deploy/... ကို ကိုယ့်လမ်းကြောင်းနဲ့ ပြင်ပါ
+    2) cp deploy/local.mhtcam.tunnel.plist ~/Library/LaunchAgents/
+    3) launchctl load -w ~/Library/LaunchAgents/local.mhtcam.tunnel.plist
+    4) log: tail -f /tmp/mhtcam-tunnel.log
+  ရပ်ရန်: launchctl unload ~/Library/LaunchAgents/local.mhtcam.tunnel.plist
+-->
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>local.mhtcam.tunnel</string>
+
+  <key>ProgramArguments</key>
+  <array>
+    <string>/bin/sh</string>
+    <string>/Users/USER/mht-camera/deploy/tunnel-reverse-ssh.sh</string>
+    <string>user@VPS_IP</string>
+    <string>8443</string>
+    <string>8443</string>
+  </array>
+
+  <key>RunAtLoad</key>
+  <true/>
+  <key>KeepAlive</key>
+  <true/>
+  <key>StandardOutPath</key>
+  <string>/tmp/mhtcam-tunnel.log</string>
+  <key>StandardErrorPath</key>
+  <string>/tmp/mhtcam-tunnel.log</string>
+</dict>
+</plist>

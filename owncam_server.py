@@ -644,6 +644,7 @@ def new_device(did, kind="phone"):
         "last_snap": 0.0, "snapshots": 0,
         "net": "", "ip": "", "joined": time.time(),
         "kind": kind, "vendor": "", "rtsp": "",
+        "label": "", "room": "",
     }
 
 
@@ -676,6 +677,8 @@ def sanitize_device(d):
         "kind": d.get("kind") or "phone",
         "vendor": d.get("vendor") or "",
         "rtsp": d.get("rtsp") or "",
+        "name": d.get("label") or "",
+        "room": d.get("room") or "",
     }
 
 
@@ -1005,8 +1008,9 @@ def rtsp_candidates(ip, user="", pwd="", vendor=""):
 
 def save_cctv():
     try:
-        data = [{"ip": c["ip"], "name": c["name"], "vendor": c["vendor"],
-                 "url": c["url"], "user": c.get("user", "")} for c in CCTV.values()]
+        data = [{"ip": c["ip"], "name": c["name"], "room": c.get("room", ""),
+                 "vendor": c["vendor"], "url": c["url"], "user": c.get("user", "")}
+                for c in CCTV.values()]
         tmp = CCTV_FILE + ".tmp"
         with open(tmp, "w", encoding="utf-8") as f:
             json.dump(data, f, ensure_ascii=False, indent=2)
@@ -1029,11 +1033,12 @@ def load_cctv(start=True):
         urls = [it.get("url")] if it.get("url") else rtsp_candidates(
             ip, it.get("user", ""), "", it.get("vendor", ""))
         add_cctv(ip, it.get("name") or ip, it.get("vendor", ""), urls,
-                 save=False, start=start, user=it.get("user", ""), url=it.get("url") or "")
+                 save=False, start=start, user=it.get("user", ""), url=it.get("url") or "",
+                 room=it.get("room", ""))
 
 
 def add_cctv(ip, name="", vendor="", urls=None, save=True, start=True,
-             user="", url=""):
+             user="", url="", room=""):
     did = cctv_id(ip)
     urls = [u for u in (urls or []) if u]
     with LOCK:
@@ -1048,7 +1053,11 @@ def add_cctv(ip, name="", vendor="", urls=None, save=True, start=True,
         dev["vendor"] = vendor
         dev["rtsp"] = mask_url(urls[0] if urls else "")
         dev["last"] = max(dev.get("last", 0.0), time.time())
-        CCTV[did] = {"id": did, "ip": ip, "name": name or (vendor + " " + ip).strip(),
+        cname = name or (vendor + " " + ip).strip()
+        dev["label"] = cname
+        dev["room"] = room or dev.get("room") or ""
+        CCTV[did] = {"id": did, "ip": ip, "name": cname,
+                     "room": room or (CCTV.get(did) or {}).get("room", ""),
                      "vendor": vendor, "url": url or (urls[0] if urls else ""),
                      "user": user, "urls": urls}
     if old:
@@ -1074,6 +1083,25 @@ def remove_cctv(did):
     log_event("cctv", did, "removed")
 
 
+def rename_cctv(did, name=None, room=None):
+    """Rename a camera and/or move it to another room. Returns the new record."""
+    c = CCTV.get(did)
+    if not c:
+        return None
+    if name is not None:
+        c["name"] = (name or "").strip()[:40] or c["ip"]
+    if room is not None:
+        c["room"] = (room or "").strip()[:24]
+    with LOCK:
+        dev = DEVICES.get(did)
+        if dev is not None:
+            dev["label"] = c["name"]
+            dev["room"] = c.get("room", "")
+    save_cctv()
+    log_event("cctv", did, "renamed " + c["name"] + (" / " + c["room"] if c.get("room") else ""))
+    return c
+
+
 def cctv_list():
     out = []
     now = time.time()
@@ -1082,6 +1110,7 @@ def cctv_list():
         d = DEVICES.get(did) or {}
         out.append({
             "id": did, "ip": c["ip"], "name": c["name"], "vendor": c["vendor"],
+            "room": c.get("room", ""),
             "url": mask_url(c["url"]), "user": c.get("user", ""),
             "online": (now - d.get("last", 0)) < DEVICE_STALE_SEC,
             "frames": cam.frames_ok if cam else 0,
@@ -1453,7 +1482,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(403, "forbidden", "text/plain")
             return self._handle_control(path, qs)
 
-        if path in ("/cctv/scan", "/cctv/add", "/cctv/remove", "/cctv/test"):
+        if path in ("/cctv/scan", "/cctv/add", "/cctv/remove", "/cctv/test", "/cctv/rename"):
             if not self._authorized():
                 return self._send(403, "forbidden", "text/plain")
             return self._handle_cctv(path, qs)
@@ -1632,7 +1661,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json({"ok": False, "error": "IP မမှန်ပါ"}, 400)
             user, pwd = q("user"), q("pass")
             url, sub = q("url"), q("path")
-            vendor, name = q("vendor"), q("name")
+            vendor, name, room = q("vendor"), q("name"), q("room")
             if url:
                 if not re.match(r"^(rtsps?|https?)://", url, re.I):
                     return self._json({"ok": False, "error": "rtsp:// နဲ့ စရမယ်"}, 400)
@@ -1643,9 +1672,22 @@ class Handler(BaseHTTPRequestHandler):
             else:
                 urls = rtsp_candidates(ip, user, pwd, vendor)
             did = add_cctv(ip, name or (vendor + " " + ip).strip(), vendor, urls,
-                           user=user, url=url or urls[0])
+                           user=user, url=url or urls[0], room=room)
             return self._json({"ok": True, "id": did, "trying": len(urls),
                                "url": mask_url(url or urls[0])})
+
+        if path == "/cctv/rename":
+            did = q("id")
+            if did not in CCTV:
+                ip = q("ip")
+                did = cctv_id(ip) if ip else ""
+            if did not in CCTV:
+                return self._json({"ok": False, "error": "မတွေ့ပါ"}, 404)
+            name = q("name") if "name" in qs else None
+            room = q("room") if "room" in qs else None
+            c = rename_cctv(did, name, room)
+            return self._json({"ok": True, "id": did, "name": c["name"],
+                               "room": c.get("room", "")})
 
         if path == "/cctv/remove":
             did = q("id")
@@ -1686,6 +1728,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Type", "multipart/x-mixed-replace; boundary=frame")
         self.send_header("Cache-Control", "no-store, no-cache, must-revalidate")
         self.send_header("Pragma", "no-cache")
+        self.send_header("X-Accel-Buffering", "no")   # nginx: do not buffer the MJPEG stream
         self.send_header("Connection", "close")
         self.end_headers()
         self.close_connection = True
