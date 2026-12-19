@@ -595,15 +595,30 @@ class Handler(BaseHTTPRequestHandler):
 
         return self._send(404, "not found", "text/plain")
 
+    def _drain(self, length):
+        """Consume an unread request body so the socket does not reset on close.
+
+        Without this, rejecting a request early leaves the body in the socket and
+        the peer (or a reverse proxy in front of us) sees a broken response.
+        """
+        left = min(max(int(length or 0), 0), MAX_FRAME_BYTES)
+        while left > 0:
+            chunk = self.rfile.read(min(65536, left))
+            if not chunk:
+                break
+            left -= len(chunk)
+
     def _handle_frame(self, qs):
         token = (qs.get("t") or [""])[0]
-        if not TOKEN or not hmac.compare_digest(token, TOKEN):
-            return self._send(403, "bad token", "text/plain")
         try:
             length = int(self.headers.get("Content-Length", "0"))
         except ValueError:
             return self._send(400, "bad length", "text/plain")
+        if not TOKEN or not hmac.compare_digest(token, TOKEN):
+            self._drain(length)
+            return self._send(403, "bad token", "text/plain")
         if length <= 0 or length > MAX_FRAME_BYTES:
+            self._drain(length)
             return self._send(413, "frame too large", "text/plain")
         body = self.rfile.read(length)
         if not body.startswith(b"\xff\xd8"):
