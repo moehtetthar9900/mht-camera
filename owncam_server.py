@@ -506,6 +506,79 @@ def clean_label(raw):
     return txt.strip()[:40]
 
 
+def wifi_current():
+    """Current WiFi SSID — only possible when this server runs on the WiFi host."""
+    if sys.platform == "darwin":
+        for dev in ("en0", "en1"):
+            try:
+                out = subprocess.run(["networksetup", "-getairportnetwork", dev],
+                                     capture_output=True, text=True, timeout=4).stdout
+                m = re.search(r"Current Wi-Fi Network:\s*(.+)", out)
+                if m:
+                    return {"ok": True, "ssid": m.group(1).strip(), "via": "networksetup"}
+            except Exception:
+                pass
+        return {"ok": False, "error": "no airport interface found"}
+    # Linux: NetworkManager if present
+    try:
+        out = subprocess.run(["nmcli", "-t", "-f", "active,ssid", "dev", "wifi"],
+                             capture_output=True, text=True, timeout=4).stdout
+        for line in out.splitlines():
+            if line.startswith("yes:"):
+                return {"ok": True, "ssid": line.split(":", 1)[1].strip(), "via": "nmcli"}
+    except Exception:
+        pass
+    try:
+        out = subprocess.run(["iwgetid", "-r"], capture_output=True, text=True, timeout=3).stdout.strip()
+        if out:
+            return {"ok": True, "ssid": out, "via": "iwgetid"}
+    except Exception:
+        pass
+    return {"ok": False, "error": "no wifi tool on this host"}
+
+
+def wifi_scan():
+    """Nearby SSIDs — again only from the host that owns the WiFi radio."""
+    names = []
+    via = ""
+    if sys.platform == "darwin":
+        for cmd in (["/System/Library/PrivateFrameworks/Apple80211.framework/Versions/Current/Resources/airport", "-s"],
+                    ["wdutil", "scan"]):
+            try:
+                out = subprocess.run(cmd, capture_output=True, text=True, timeout=8).stdout
+                for line in out.splitlines()[1:]:
+                    parts = line.split()
+                    if parts and parts[0] not in names and not parts[0].startswith("PHY"):
+                        names.append(parts[0])
+                if names:
+                    via = cmd[0].split("/")[-1]
+                    break
+            except Exception:
+                continue
+    else:
+        for cmd, sep in ((["nmcli", "-t", "-f", "SSID", "dev", "wifi", "list", "--rescan", "yes"], None),
+                         (["iwlist", "scan"], "ESSID:")):
+            try:
+                out = subprocess.run(cmd, capture_output=True, text=True, timeout=10).stdout
+                if sep:
+                    for m in re.finditer(r'ESSID:"([^"]+)"', out):
+                        if m.group(1) and m.group(1) not in names:
+                            names.append(m.group(1))
+                else:
+                    for line in out.splitlines():
+                        n = line.strip()
+                        if n and n != "--" and n not in names:
+                            names.append(n)
+                if names:
+                    via = cmd[0]
+                    break
+            except Exception:
+                continue
+    if not names:
+        return {"ok": False, "error": "wifi scan not available on this host", "ssids": []}
+    return {"ok": True, "ssids": names[:25], "via": via}
+
+
 def lan_probe(ip, ssid=""):
     """Best-effort check of a router from wherever this server runs.
 
@@ -733,6 +806,16 @@ class Handler(BaseHTTPRequestHandler):
                     {"src": "/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable"},
                 ],
             })
+
+        if path == "/wifi/current":
+            if not self._authorized():
+                return self._send(403, "forbidden", "text/plain")
+            return self._json(wifi_current())
+
+        if path == "/wifi/scan":
+            if not self._authorized():
+                return self._send(403, "forbidden", "text/plain")
+            return self._json(wifi_scan())
 
         if path == "/lan/probe":
             if not self._authorized():

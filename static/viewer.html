@@ -314,8 +314,10 @@ section h2 span{font-size:11.5px;color:var(--faint);font-weight:600;letter-spaci
       </div>
       <div class="fld">
         <label>WiFi name (SSID)</label>
-        <input id="ssidIn" placeholder="Home WiFi" autocomplete="off">
+        <input id="ssidIn" placeholder="Home WiFi" autocomplete="off" list="ssidList">
+        <datalist id="ssidList"></datalist>
       </div>
+      <button class="btn" id="scanBtn" type="button" title="ဒီ server ရဲ့ WiFi ကို စကင်">ရှာမယ်</button>
       <button class="btn primary" id="checkBtn" type="button">စစ်မယ်</button>
     </div>
     <div class="cres" id="checkRes"></div>
@@ -721,6 +723,58 @@ section h2 span{font-size:11.5px;color:var(--faint);font-weight:600;letter-spaci
     if (savedIp) routerIp.value = savedIp;
     if (savedSsid) ssidIn.value = savedSsid;
   } catch (e) {}
+
+  var scanBtn = $('scanBtn'), ssidList = $('ssidList');
+
+  // current SSID (works only when the server runs on the WiFi host itself)
+  (async function currentWifi() {
+    try {
+      var r = await fetch('/wifi/current', { cache: 'no-store' });
+      var d = await r.json();
+      if (d.ok && d.ssid && !ssidIn.value) ssidIn.value = d.ssid;
+    } catch (e) {}
+  })();
+
+  scanBtn.addEventListener('click', async function () {
+    scanBtn.disabled = true;
+    checkRes.classList.add('show');
+    checkRes.innerHTML = 'WiFi စကင်နာနေသည်...';
+    try {
+      var r = await fetch('/wifi/scan', { cache: 'no-store' });
+      var d = await r.json();
+      if (!d.ok) {
+        checkRes.innerHTML = '<div><span class="warn">● ဒီ server က WiFi စကင် မလုပ်နိုင်ပါ</span> — ' +
+          'WiFi စာရင်းကို ကိုယ့် WiFi ချိတ်ထားတဲ့ device ပေါ်မှာပဲ ဖတ်လို့ရတယ်။ ' +
+          'အခု server က VPS ပေါ်မှာရှိလို့ အိမ်က WiFi တွေကို မမြင်ဘူး။ ' +
+          'အိမ်က Mac/PC ပေါ်မှာ server run ရင် ဒီခလုတ်က တကယ်စကင်ပြီး ပြပါမယ်။</div>';
+        scanBtn.disabled = false;
+        return;
+      }
+      ssidList.innerHTML = '';
+      d.ssids.forEach(function (n) {
+        var o = document.createElement('option'); o.value = n; ssidList.appendChild(o);
+      });
+      var chips = document.createElement('div');
+      chips.className = 'chips';
+      chips.style.marginTop = '10px';
+      d.ssids.forEach(function (n) {
+        var b = document.createElement('button');
+        b.type = 'button'; b.className = 'chip' + (n === ssidIn.value ? ' sel' : '');
+        b.textContent = n;
+        b.addEventListener('click', function () {
+          ssidIn.value = n;
+          Array.prototype.forEach.call(chips.children, function (c) { c.classList.remove('sel'); });
+          b.classList.add('sel');
+        });
+        chips.appendChild(b);
+      });
+      checkRes.innerHTML = '';
+      checkRes.appendChild(chips);
+    } catch (err) {
+      checkRes.innerHTML = '<span class="bad">မစကင်နိုင်ပါ: ' + (err && err.message ? err.message : err) + '</span>';
+    }
+    scanBtn.disabled = false;
+  });
 
   checkBtn.addEventListener('click', async function () {
     var ip = routerIp.value.trim();
