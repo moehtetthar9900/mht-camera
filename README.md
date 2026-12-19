@@ -10,6 +10,34 @@ Phone owner (သင်ကိုယ်တိုင်) က "▶ စတင်ပ�
   phone.html                                          RAM only, disk မသိမ်း          viewer.html
 ```
 
+## 🔐 Login / Remote access
+
+အရင် version တွေမှာ viewer ကို `127.0.0.1` ကနေပဲ ဖွင့်လို့ရတယ်။ အခု **session login** ပါလာလို့ ဖုန်း/တခြား device ကနေလည်း ဝင်ကြည့်လို့ရပြီ —
+
+| Endpoint | လုပ်ဆောင်ချက် |
+|---|---|
+| `GET /login` | Login page (public) |
+| `POST /login` (`password=…`) | မှန်ရင် `owncam_session` cookie (HttpOnly · Secure · SameSite=Lax · 7 ရက်) ပေးပြီး `/viewer` ကို ပို့ |
+| `GET /logout` | Cookie ဖျက်ပြီး `/login` ကို ပြန် |
+
+**ဘယ်သူ ဝင်လို့ရလဲ:**
+1. **Localhost** (SSH tunnel ဒါမှမဟုတ် PC ပေါ်က တိုက်ရိုက်) — login မလို (CF header မပါရင် local)
+2. **Cookie ရှိသူ** — `/login` မှာ admin password ထည့်ထားသူ
+
+**Password က ဘယ်ကလာ:** `--admin-pass` နဲ့ ကိုယ်တိုင်ပေးနိုင်၊ မပေးရင် run တိုင်း အလိုအလျောက်ထုတ်ပြီး `certs/admin.pass` မှာ သိမ်း (restart လည်း မပြောင်း) — terminal/journal မှာ ပြထားတယ်။
+
+**ကာကွယ်ချက်များ**
+- Cookie ကို HMAC-SHA256 နဲ့ sign (`certs/session.key`, 0600) — အတုလုပ်လို့မရ
+- မှားတဲ့ password ၈ ကြိမ်ဆက်တိုက် → IP ကို ၆၀ စက္ကန့် lock
+- Login page က `noindex`
+- Viewer/status/live/record/config/recordings/snapshots — အားလုံး auth မရှိရင် 403 (viewer က `/login` ကို redirect)
+
+**ဖုန်းကနေ သုံးနည်း**
+1. `https://mhtcamera.callmekoko.cv/login` → password ထည့်
+2. Live tiles, Record, Snapshot, sensitivity slider အားလုံး ဖုန်း screen မှာ အဆင်ပြေအောင် responsive လုပ်ထားတယ်
+
+**နောက်ဆင့် (စီစဉ်ထား):** Firebase Auth + Google Sign-In နဲ့ admin email allowlist — password အစား Google account နဲ့ပဲ ဝင်နိုင်အောင်။
+
 ## အသစ်ထည့်ထားတဲ့ Feature များ (v3)
 
 | Feature | အလုပ်လုပ်ပုံ |
