@@ -480,7 +480,14 @@ class Handler(BaseHTTPRequestHandler):
         self._send(code, json.dumps(obj, ensure_ascii=False), "application/json; charset=utf-8")
 
     def _local_only(self):
-        return self.client_address[0] in VIEWER_ALLOWED
+        if self.client_address[0] not in VIEWER_ALLOWED:
+            return False
+        # A Cloudflare Tunnel / reverse proxy also connects from 127.0.0.1 — those
+        # requests always carry CF headers, so they must NOT count as local.
+        for h in ("CF-Connecting-IP", "CF-Ray", "Cdn-Loop"):
+            if self.headers.get(h):
+                return False
+        return True
 
     def _serve_static(self, name):
         path = os.path.join(STATIC_DIR, name)
