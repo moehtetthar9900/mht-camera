@@ -65,6 +65,18 @@ Password login (`/login` form) က fallback အနေနဲ့ ဆက်ရှ�
 1. `https://mhtcamera.callmekoko.cv/login` → password ထည့်
 2. Live tiles, Record, Snapshot, sensitivity slider အားလုံး ဖုန်း screen မှာ အဆင်ပြေအောင် responsive လုပ်ထားတယ်
 
+## 🪟 Viewer UI (glassmorphism) — WiFi → device → live
+
+Viewer ကို ဖွင့်လိုက်ရင် အပေါ်မှာ **လက်ရှိ network နာမည်**၊ အောက်မှာ အဲ့ network ထဲက **device ကတ်များ**၊ ကတ်တစ်ခုကို နှိပ်ရင် **အောက်မှာ camera stream** ပေါ်တယ်။
+
+- **Network နာမည် ဘယ်ကလာ:** phone page မှာ ရိုက်ထည့်တဲ့ *WiFi / အုပ်စု အမည်* (`&net=Home WiFi`) — မထည့်ရင် server က ဖုန်းရဲ့ public IP နဲ့ အုပ်စုခွဲတယ်
+- Network တစ်ခုထက်ပိုရင် hero အောက်မှာ chip နဲ့ ရွေးလို့ရ
+- Device ကတ်: avatar (အမည်ရဲ့ ပထမစာလုံး ၂ ခု) · status dot (စိမ်း=online) · fps · resolution · MOTION / REC badge
+- Stage: live MJPEG · motion meter · Record / Snapshot / Auto · Full · sensitivity slider · snapshot toggle
+- ရွေးထားတဲ့ device ကို browser မှာ မှတ်ထား (`localStorage`), device မရှိရင် ပထမ online device ကို အလိုအလျောက်ရွေး
+
+`/status` က `networks` array ပါ ပြန်တယ် — `[{key, name, devices, online}]`။
+
 ## 📲 ဖုန်းထဲ Install (PWA)
 
 Site ကို app တစ်ခုလို home screen ပေါ် install လုပ်လို့ရတယ် — manifest + service worker + icons အားလုံး ပါပြီ။
