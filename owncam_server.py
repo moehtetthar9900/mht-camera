@@ -54,8 +54,11 @@ import subprocess
 import sys
 import threading
 import time
+import urllib.error
+import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlsplit, parse_qs, quote, unquote
+import urllib.parse
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 STATIC_DIR = os.path.join(BASE_DIR, "static")
@@ -83,6 +86,9 @@ SESSION_KEY = b""          # HMAC key for session cookies
 SESSION_TTL = 7 * 86400    # 7 days
 COOKIE_NAME = "owncam_session"
 LOGIN_FAILS = {}           # ip -> [count, locked_until]
+FIREBASE = None            # dict from firebase.json, or None
+ADMINS = set()             # allowed Google emails (lowercase)
+TOKEN_CACHE = {}           # sha256(idToken) -> (email, expires_at)
 
 LOCK = threading.Lock()
 DEVICES = {}              # id -> state dict
@@ -93,6 +99,64 @@ TOKEN = ""                # set in main()
 # --------------------------------------------------------------------------
 # Helpers
 # --------------------------------------------------------------------------
+def load_firebase_config():
+    """Read firebase.json (Web SDK config + admin email allowlist)."""
+    path = os.path.join(BASE_DIR, "firebase.json")
+    try:
+        with open(path, encoding="utf-8") as f:
+            cfg = json.load(f)
+    except (OSError, ValueError):
+        return None, set()
+    admins = {e.strip().lower() for e in (cfg.get("admins") or []) if e.strip()}
+    if not cfg.get("apiKey") or not cfg.get("projectId") or not admins:
+        return None, admins
+    return cfg, admins
+
+
+def verify_firebase_token(id_token):
+    """Verify a Firebase ID token with the Identity Toolkit lookup endpoint.
+
+    Returns (email, None) on success or (None, reason). No extra dependencies:
+    the lookup endpoint validates the signature/expiry on Google's side.
+    """
+    if not FIREBASE or not id_token or len(id_token) > 4096:
+        return None, "auth not configured"
+    digest = hashlib.sha256(id_token.encode()).hexdigest()
+    hit = TOKEN_CACHE.get(digest)
+    if hit and hit[1] > time.time():
+        return hit[0], None
+
+    url = ("https://identitytoolkit.googleapis.com/v1/accounts:lookup?key="
+           + urllib.parse.quote(FIREBASE["apiKey"]))
+    req = urllib.request.Request(
+        url,
+        data=json.dumps({"idToken": id_token}).encode(),
+        headers={"Content-Type": "application/json"},
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=10) as r:
+            payload = json.load(r)
+    except urllib.error.HTTPError as e:
+        try:
+            payload = json.load(e)
+            msg = payload.get("error", {}).get("message", "invalid token")
+        except Exception:
+            msg = "invalid token"
+        return None, msg
+    except (urllib.error.URLError, OSError, ValueError):
+        return None, "cannot reach firebase"
+
+    users = payload.get("users") or []
+    if not users:
+        return None, "no user"
+    u = users[0]
+    email = (u.get("email") or "").strip().lower()
+    if not email or not u.get("emailVerified", False):
+        return None, "email not verified"
+    TOKEN_CACHE[digest] = (email, time.time() + 300)
+    return email, None
+
+
 def load_session_key():
     """Persistent HMAC key so logins survive a server restart."""
     os.makedirs(CERT_DIR, exist_ok=True)
@@ -579,6 +643,15 @@ class Handler(BaseHTTPRequestHandler):
         if path in ("/", "/phone", "/phone.html"):
             return self._serve_static("phone.html")
 
+        if path == "/auth/config":
+            return self._json({
+                "enabled": bool(FIREBASE),
+                "apiKey": (FIREBASE or {}).get("apiKey", ""),
+                "authDomain": (FIREBASE or {}).get("authDomain", ""),
+                "projectId": (FIREBASE or {}).get("projectId", ""),
+                "appId": (FIREBASE or {}).get("appId", ""),
+            })
+
         if path in ("/login", "/login.html"):
             return self._serve_static("login.html")
 
@@ -667,6 +740,9 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/login":
             return self._handle_login()
 
+        if path == "/auth/firebase":
+            return self._handle_firebase_login()
+
         if path == "/frame":
             return self._handle_frame(qs)
 
@@ -730,6 +806,38 @@ class Handler(BaseHTTPRequestHandler):
         cookie = (f"{COOKIE_NAME}={make_session()}; Path=/; HttpOnly; Secure; "
                   f"SameSite=Lax; Max-Age={SESSION_TTL}")
         return self._redirect("/viewer", cookie)
+
+    def _handle_firebase_login(self):
+        if not FIREBASE:
+            return self._json({"ok": False, "error": "firebase not configured"}, 400)
+        try:
+            length = int(self.headers.get("Content-Length", "0"))
+        except ValueError:
+            length = 0
+        raw = self.rfile.read(min(max(length, 0), 16384)).decode("utf-8", "replace")
+        try:
+            id_token = (json.loads(raw or "{}").get("idToken") or "").strip()
+        except ValueError:
+            id_token = ""
+        email, err = verify_firebase_token(id_token)
+        if err:
+            return self._json({"ok": False, "error": err}, 401)
+        if email not in ADMINS:
+            log_event("auth", email, "denied (not admin)")
+            return self._json({"ok": False, "error": "not_allowed"}, 403)
+        log_event("auth", email, "google sign-in")
+        cookie = (f"{COOKIE_NAME}={make_session()}; Path=/; HttpOnly; Secure; "
+                  f"SameSite=Lax; Max-Age={SESSION_TTL}")
+        body = json.dumps({"ok": True, "email": email}).encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Set-Cookie", cookie)
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Connection", "close")
+        self.end_headers()
+        self.wfile.write(body)
+        self.close_connection = True
 
     def _handle_frame(self, qs):
         token = (qs.get("t") or [""])[0]
@@ -886,7 +994,7 @@ class Server(ThreadingHTTPServer):
 # Main
 # --------------------------------------------------------------------------
 def main():
-    global TOKEN, MOTION_THRESH, ADMIN_PASS, SESSION_KEY
+    global TOKEN, MOTION_THRESH, ADMIN_PASS, SESSION_KEY, FIREBASE, ADMINS
     ap = argparse.ArgumentParser(description="OwnCam — view your own phones' cameras on your own WiFi")
     ap.add_argument("--port", type=int, default=8443)
     ap.add_argument("--token", default=None, help="Shared token for phone uploads (default: random)")
@@ -903,6 +1011,7 @@ def main():
 
     MOTION_THRESH = max(0.001, min(0.5, args.motion_threshold))
     SESSION_KEY = load_session_key()
+    FIREBASE, ADMINS = load_firebase_config()
     if args.admin_pass:
         ADMIN_PASS = args.admin_pass
     else:
@@ -956,6 +1065,7 @@ def main():
     print(f"  Viewer (web) : https://{public}{port_part}/login")
     print(f"  Token        : {TOKEN}")
     print(f"  Admin pass   : {ADMIN_PASS}")
+    print(f"  Google login : {'ON (' + ', '.join(sorted(ADMINS)) + ')' if FIREBASE else 'off (no firebase.json)'}")
     print(f"  Recordings   : {RECORD_DIR}")
     print(f"  Snapshots    : {SNAP_DIR}")
     print(f"  Motion thresh: {MOTION_THRESH}")
