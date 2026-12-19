@@ -10,6 +10,35 @@ Phone owner (သင်ကိုယ်တိုင်) က "▶ စတင်ပ�
   phone.html                                          RAM only, disk မသိမ်း          viewer.html
 ```
 
+### Google Sign-In (Firebase) — admin allowlist
+
+`firebase.json` (repo root) မှာ Web SDK config နဲ့ ခွင့်ပြုထားတဲ့ admin email စာရင်း ရှိတယ်:
+
+```json
+{
+  "apiKey": "…", "authDomain": "mht-camera.firebaseapp.com", "projectId": "mht-camera",
+  "appId": "…",
+  "admins": ["moehtetthar30@gmail.com", "moehtetthar.tky@gmail.com", "moehtetshineoo179@gmail.com"]
+}
+```
+
+**Flow:** login page → `firebase.auth().signInWithPopup/Redirect(GoogleAuthProvider)` → ID token → `POST /auth/firebase` → server က
+`identitytoolkit.googleapis.com/v1/accounts:lookup` နဲ့ token စစ် → email က `admins` ထဲ ပါမပါ စစ် → ပါမှ session cookie ပေး။
+(email မပါရင် `403 not_allowed`, token မမှန်ရင် `401`)
+
+**Firebase Console မှာ လုပ်ထားရမယ့်အရာ ၂ ခု**
+1. Authentication → Sign-in method → **Google → Enable**
+2. Authentication → Settings → **Authorized domains → Add domain** → `mhtcamera.callmekoko.cv`
+
+**Endpoints**
+
+| Method | Path | လုပ်ဆောင်ချက် |
+|---|---|---|
+| GET | `/auth/config` | Public — login page အတွက် Firebase config (enabled/apiKey/authDomain/projectId/appId) |
+| POST | `/auth/firebase` | `{"idToken": "…"}` → admin ဆိုရင် cookie ပေး + `{"ok":true,"email":…}` |
+
+Password login (`/login` form) က fallback အနေနဲ့ ဆက်ရှိတယ် (details ထဲ ဖုံးထား)။
+
 ## 🔐 Login / Remote access
 
 အရင် version တွေမှာ viewer ကို `127.0.0.1` ကနေပဲ ဖွင့်လို့ရတယ်။ အခု **session login** ပါလာလို့ ဖုန်း/တခြား device ကနေလည်း ဝင်ကြည့်လို့ရပြီ —
