@@ -121,6 +121,55 @@ Cloudflare header (`CF-Connecting-IP`) ကို `_client_ip()` က ဖတ်ပ
 | **endpoint အသစ်** | `POST /cctv/quality?id=&q=main|sub`, `POST /cctv/restart?id=` (login လို) |
 | **`start.sh`** | python3/ffmpeg ရှိမရှိစစ်ပြီး run — `./start.sh --port 9443` စသဖြင့် option ပေးလို့ရ |
 
+### MacBook မှာ အမြဲ run + ကိုယ်ပိုင် domain (auto start)
+
+`./tunnel.sh` က **စမ်းဖို့** ပဲ — URL က run တိုင်း ပြောင်း၊ terminal ပိတ်ရင် ပျက်တယ်။
+**အမြဲ အလုပ်လုပ်နေစေချင်** (domain မပြောင်း၊ Mac ပိတ်ဖွင့်လည်း အလိုလိုပြန်) ဆိုရင် ဒါကို တစ်ခါပဲ run ပါ:
+
+```bash
+cd "mht-camera (2)"
+./deploy/setup-mac-tunnel.sh cam.example.com
+```
+
+လုပ်ပေးတာ —
+
+| အဆင့် | ဘာလုပ်လဲ |
+|---|---|
+| 1 | `cloudflared` ရှိမရှိ စစ် (မရှိရင် `brew install`) |
+| 2 | `cloudflared tunnel login` — browser ပွင့်လာ → domain authorize |
+| 3 | tunnel `mhtcam` ဖန်တီး (ရှိပြီးသားဆို ပြန်သုံး) |
+| 4 | `cam.example.com` → tunnel DNS route (Cloudflare DNS မှာ CNAME အလိုလိုထည့်) |
+| 5 | `~/.cloudflared/config.yml` — ingress `https://127.0.0.1:8443` + `noTLSVerify` |
+| 6 | launchd `local.mhtcam.server` (server) + `local.mhtcam.tunnel` (cloudflared) — `RunAtLoad` + `KeepAlive` → boot မှာ စ၊ ပြတ်ရင် ၁၀ စက္ကန့်အတွင်း ပြန် |
+| 7 | URL + admin password ကို ပြ |
+
+**လိုအပ်ချက် ၄ ခု**
+
+1. **domain က Cloudflare ပေါ်မှာ ရှိရမယ်** (nameserver ကို Cloudflare ကို ညွှန်ထား) — `cam.example.com` ကို DNS record က script က ထည့်ပေးမယ်။
+2. **MacBook က အိမ် WiFi (camera တွေရှိတဲ့ WiFi) ပေါ် ချိတ်ထားရမယ်** — server က အဲ့ WiFi ပေါ်က camera တွေကို ဖတ်တာမို့။
+3. **Mac အိပ်မသွားရ** — System Settings → Battery → Options →
+   *Prevent automatic sleeping when display is turned off* ဖွင့် (သို့) `sudo pmset -c sleep 0`။
+   Lid ပိတ်ထားရင် (clamshell) ပါဝါချိတ်ထားဖို့ လိုတယ်။
+4. **admin password ခိုင်မာရမယ်** — URL က public ဖြစ်လို့ login ကပဲ တံခါးခံတယ်။
+   `certs/admin.pass` ကို ဖတ်ပြီး လိုအပ်ရင် ပြောင်း (server run ရင် `--admin-pass` နဲ့)။
+   ပိုလုံခြုံချင်ရင် Cloudflare Zero Trust → Access → Application နဲ့ email OTP ထပ်ခံနိုင်တယ်။
+
+**စစ်ဆေးရန်**
+
+```bash
+launchctl list | grep mhtcam            # နှစ်ခု ပေါ်နေရမယ်
+tail -f /tmp/mhtcam-server.log          # server log
+tail -f /tmp/mhtcam-tunnel.log          # tunnel log
+curl -I https://cam.example.com/login   # အပြင်ကနေ 200/302 ရရမယ်
+```
+
+**ရပ်ရန် / ဖျက်ရန်**
+
+```bash
+launchctl unload ~/Library/LaunchAgents/local.mhtcam.server.plist
+launchctl unload ~/Library/LaunchAgents/local.mhtcam.tunnel.plist
+```
+
 ### Google Sign-In (Firebase) — admin allowlist
 
 `firebase.json` (repo root) မှာ Web SDK config နဲ့ ခွင့်ပြုထားတဲ့ admin email စာရင်း ရှိတယ်:
@@ -288,6 +337,7 @@ IP              MAC               VENDOR           KIND          DETAIL
 |---|---|
 | `start.sh` | တစ်ခလုတ် စတင်ရန် — python3/ffmpeg စစ်ပြီး server run |
 | `tunnel.sh` | server ကို internet ပေါ် ခဏတင်ဖွင့် (cloudflared quick tunnel) → ဖုန်းကနေ စမ်းရန် |
+| `deploy/setup-mac-tunnel.sh` | Mac မှာ **အမြဲ run** — ကိုယ်ပိုင် domain + launchd (boot မှာ အလိုလိုစ၊ ပြတ်ရင် ပြန်) |
 | `lan_scan.py` | MacBook/Linux ကနေ WiFi ပေါ်က device + IP camera ရှာတဲ့ script (stdlib only) |
 | `cctv.json` | ချိတ်ထားတဲ့ RTSP camera စာရင်း — name / room / url (runtime — git မတင်၊ 0600) |
 | `deploy/README-remote.md` | အိမ်အပြင်က ကြည့်ရန် လမ်းညွှန် — Cloudflare Tunnel / VPS+SSH+Caddy / Tailscale + လုံခြုံရေး checklist |
