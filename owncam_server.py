@@ -47,6 +47,7 @@ import json
 import os
 import re
 import secrets
+import shutil
 import socket
 import ssl
 import struct
@@ -61,15 +62,28 @@ from urllib.parse import urlsplit, parse_qs, quote, unquote
 import urllib.parse
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+if BASE_DIR not in sys.path:
+    sys.path.insert(0, BASE_DIR)
+try:
+    import lan_scan
+except Exception:                      # pragma: no cover - lan_scan.py missing
+    lan_scan = None
+
 STATIC_DIR = os.path.join(BASE_DIR, "static")
 CERT_DIR = os.path.join(BASE_DIR, "certs")
 RECORD_DIR = os.path.join(BASE_DIR, "recordings")
 SNAP_DIR = os.path.join(BASE_DIR, "snapshots")
+CCTV_FILE = os.path.join(BASE_DIR, "cctv.json")
+FFMPEG = shutil.which("ffmpeg")
 
 MAX_FRAME_BYTES = 6 * 1024 * 1024
 DEVICE_STALE_SEC = 30.0
 DEVICE_FORGET_SEC = 600.0
 VIEWER_ALLOWED = {"127.0.0.1", "::1", "::ffff:127.0.0.1"}
+
+CCTV_FPS = 4               # fps pulled from an RTSP camera
+CCTV_HEIGHT = 360          # scale height (width keeps aspect)
+CCTV_NET = "CCTV"          # viewer groups CCTV cameras under this chip
 
 MOTION_THRESH = 0.02      # phone sends 0..1 mean abs frame diff
 MOTION_HOLD_SEC = 3.0     # keep "motion" badge lit this long after last motion
@@ -94,6 +108,11 @@ LOCK = threading.Lock()
 DEVICES = {}              # id -> state dict
 EVENTS = []               # newest last: {t, kind, id, note}
 TOKEN = ""                # set in main()
+
+CCTV = {}                 # did -> {"id","ip","name","vendor","url","urls":[...]}
+CAMS = {}                 # did -> RtspCam worker
+SCAN = {"running": False, "stage": "", "progress": 0, "found": [], "error": "",
+        "at": 0.0, "subnet": "", "count": 0}
 
 
 # --------------------------------------------------------------------------
@@ -616,7 +635,7 @@ def lan_probe(ip, ssid=""):
     return out
 
 
-def new_device(did):
+def new_device(did, kind="phone"):
     return {
         "id": did, "seq": 0, "frames": 0, "recent": [],
         "jpeg": None, "last": 0.0, "w": 0, "h": 0, "fps": 0.0,
@@ -624,6 +643,7 @@ def new_device(did):
         "rec": None, "auto_record": False, "last_recording": None,
         "last_snap": 0.0, "snapshots": 0,
         "net": "", "ip": "", "joined": time.time(),
+        "kind": kind, "vendor": "", "rtsp": "",
     }
 
 
@@ -653,6 +673,9 @@ def sanitize_device(d):
         "last_recording": d["last_recording"],
         "net": d.get("net") or "",
         "ip": d.get("ip") or "",
+        "kind": d.get("kind") or "phone",
+        "vendor": d.get("vendor") or "",
+        "rtsp": d.get("rtsp") or "",
     }
 
 
@@ -674,6 +697,468 @@ def janitor():
                     d["last_recording"] = rec.stop()
                     d["rec"] = None
                     log_event("record", d["id"], "auto stop (" + ("offline" if stale else "quiet") + ")")
+
+
+# --------------------------------------------------------------------------
+# Frame ingest — shared by phone uploads (/frame) and RTSP camera workers
+# --------------------------------------------------------------------------
+def ingest_frame(did, jpeg, w=0, h=0, motion=0.0, net="", ip="", kind="phone", vendor=""):
+    now = time.time()
+    with LOCK:
+        d = DEVICES.get(did)
+        if d is None:
+            d = new_device(did, kind)
+            DEVICES[did] = d
+        if kind and d.get("kind") != kind:
+            d["kind"] = kind
+        if net and net != d.get("net"):
+            if d.get("net"):
+                log_event("net", did, net)
+            d["net"] = net
+        if ip:
+            d["ip"] = ip
+        if vendor:
+            d["vendor"] = vendor
+        d["jpeg"] = jpeg
+        d["seq"] += 1
+        d["frames"] += 1
+        d["last"] = now
+        if w and h:
+            d["w"], d["h"] = w, h
+        d["recent"].append(now)
+        d["recent"] = [t for t in d["recent"] if now - t <= 3.0]
+        if len(d["recent"]) >= 2 and d["recent"][-1] > d["recent"][0]:
+            d["fps"] = round((len(d["recent"]) - 1) / (d["recent"][-1] - d["recent"][0]), 1)
+
+        d["motion"] = motion
+        if motion >= MOTION_THRESH:
+            if now - d["motion_ts"] > 1.0:
+                d["motion_events"] += 1
+                log_event("motion", did, f"score {motion:.3f}")
+                if CONFIG["snap_on_motion"] and (now - d["last_snap"]) >= SNAP_COOLDOWN_SEC:
+                    name = save_motion_snapshot(did, jpeg)
+                    if name:
+                        d["last_snap"] = now
+                        d["snapshots"] += 1
+                        log_event("snapshot", did, name)
+            d["motion_ts"] = now
+            d["last_motion"] = now
+
+        rec = d["rec"]
+        if rec is None and d["auto_record"] and motion >= MOTION_THRESH:
+            rec = Recorder(did, d["w"], d["h"], d["fps"], "motion")
+            d["rec"] = rec
+            log_event("record", did, "auto start")
+        if rec is not None:
+            rec.feed(jpeg, d["seq"])
+
+
+def jpeg_size(buf):
+    """(width, height) from a JPEG's SOF marker — cheap, no decoding."""
+    i, n = 2, len(buf)
+    while i + 9 < n:
+        if buf[i] != 0xFF:
+            i += 1
+            continue
+        m = buf[i + 1]
+        if m in (0xC0, 0xC1, 0xC2, 0xC3, 0xC5, 0xC6, 0xC7, 0xC9, 0xCA, 0xCB, 0xCD, 0xCE, 0xCF):
+            h = (buf[i + 5] << 8) | buf[i + 6]
+            w = (buf[i + 7] << 8) | buf[i + 8]
+            return w, h
+        if m == 0xD8 or m == 0xD9 or 0xD0 <= m <= 0xD7 or m == 0x01:
+            i += 2
+            continue
+        seg = (buf[i + 2] << 8) | buf[i + 3]
+        if seg < 2:
+            i += 2
+            continue
+        i += 2 + seg
+    return 0, 0
+
+
+# --------------------------------------------------------------------------
+# RTSP camera worker — ffmpeg pulls the stream, we keep JPEG frames in RAM
+# --------------------------------------------------------------------------
+class RtspCam:
+    """One thread per camera: ffmpeg (RTSP -> MJPEG on stdout, 64x48 gray on fd 3).
+
+    The gray pipe is used for motion detection (mean abs frame diff), the same
+    score the phone page computes in the browser. Nothing is written to disk
+    unless the viewer presses Record / enables Auto.
+    """
+
+    def __init__(self, did, urls, ip="", vendor=""):
+        self.did = did
+        self.urls = [u for u in urls if u]
+        self.idx = 0
+        self.ip = ip
+        self.vendor = vendor
+        self.stop_evt = threading.Event()
+        self.proc = None
+        self.th = None
+        self.err = ""
+        self.frames_ok = 0
+        self.last_motion = 0.0
+        self.working_url = ""
+
+    # -- lifecycle --------------------------------------------------------
+    def start(self):
+        if self.th is None or not self.th.is_alive():
+            self.th = threading.Thread(target=self._run, daemon=True)
+            self.th.start()
+
+    def stop(self):
+        self.stop_evt.set()
+        p = self.proc
+        if p and p.poll() is None:
+            try:
+                p.terminate()
+                p.wait(timeout=3)
+            except Exception:
+                try:
+                    p.kill()
+                except Exception:
+                    pass
+
+    def alive(self):
+        return self.th is not None and self.th.is_alive()
+
+    # -- supervisor -------------------------------------------------------
+    def _run(self):
+        backoff = 1.0
+        while not self.stop_evt.is_set():
+            if not self.urls:
+                self.err = "URL မရှိပါ"
+                return
+            url = self.urls[self.idx % len(self.urls)]
+            ok = self._once(url)
+            if self.stop_evt.is_set():
+                break
+            if ok:
+                backoff = 1.0
+                self.working_url = url
+            else:
+                time.sleep(backoff)
+                backoff = min(10.0, backoff * 1.7)
+                if len(self.urls) > 1 and self.frames_ok == 0:
+                    # this path never produced a frame — try the next one
+                    self.idx += 1
+                    backoff = 1.0
+
+    def _once(self, url):
+        if not FFMPEG:
+            self.err = "ffmpeg မရှိပါ — Mac မှာ `brew install ffmpeg` လုပ်ပါ"
+            return False
+        try:
+            r_gray, w_gray = os.pipe()
+        except OSError as e:
+            self.err = str(e)
+            return False
+        cmd = [
+            FFMPEG, "-hide_banner", "-loglevel", "error", "-nostdin",
+        ]
+        if url.lower().startswith("rtsp"):
+            cmd += ["-rtsp_transport", "tcp"]
+        cmd += [
+            "-probesize", "500000", "-analyzeduration", "1000000",
+            "-rw_timeout", "6000000",
+            "-i", url,
+            "-filter_complex",
+            "[0:v]fps=%d,split=2[a][b];[a]scale=-2:%d[j];[b]scale=64:48,format=gray[m]"
+            % (CCTV_FPS, CCTV_HEIGHT),
+            "-map", "[j]", "-c:v", "mjpeg", "-q:v", "5", "-f", "mjpeg", "pipe:1",
+            "-map", "[m]", "-f", "rawvideo", "pipe:%d" % w_gray,
+        ]
+
+        try:
+            p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                 stdin=subprocess.DEVNULL, pass_fds=(w_gray,),
+                                 bufsize=0)
+        except Exception as e:
+            self.err = str(e)
+            try:
+                os.close(r_gray)
+                os.close(w_gray)
+            except OSError:
+                pass
+            return False
+        os.close(w_gray)
+        self.proc = p
+        self.err = ""
+        got = [0]
+
+        def _gray():
+            n = 64 * 48
+            prev, buf = None, b""
+            while not self.stop_evt.is_set():
+                try:
+                    chunk = os.read(r_gray, 16384)
+                except OSError:
+                    break
+                if not chunk:
+                    break
+                buf += chunk
+                while len(buf) >= n:
+                    frame, buf = buf[:n], buf[n:]
+                    if prev is not None:
+                        diff = sum(abs(a - b) for a, b in zip(frame, prev)) / (n * 255.0)
+                        self.last_motion = min(1.0, diff)
+                    prev = frame
+            try:
+                os.close(r_gray)
+            except OSError:
+                pass
+
+        def _stderr():
+            tail = []
+            for line in iter(p.stderr.readline, b""):
+                s = line.decode("utf-8", "replace").strip()
+                if s:
+                    tail.append(s)
+                    tail = tail[-3:]
+                    self.err = " | ".join(tail)
+
+        tg = threading.Thread(target=_gray, daemon=True)
+        te = threading.Thread(target=_stderr, daemon=True)
+        tg.start()
+        te.start()
+
+        buf = b""
+        try:
+            while not self.stop_evt.is_set():
+                chunk = p.stdout.read(65536)
+                if not chunk:
+                    break
+                buf += chunk
+                while True:
+                    s = buf.find(b"\xff\xd8")
+                    if s < 0:
+                        buf = buf[-2:]
+                        break
+                    e = buf.find(b"\xff\xd9", s + 2)
+                    if e < 0:
+                        if s:
+                            buf = buf[s:]
+                        break
+                    jpg = buf[s:e + 2]
+                    buf = buf[e + 2:]
+                    w, h = jpeg_size(jpg)
+                    got[0] += 1
+                    self.frames_ok += 1
+                    ingest_frame(self.did, jpg, w, h, self.last_motion,
+                                 net=CCTV_NET, kind="cctv", vendor=self.vendor)
+        except Exception as e:
+            self.err = str(e)
+        finally:
+            try:
+                p.terminate()
+                p.wait(timeout=3)
+            except Exception:
+                try:
+                    p.kill()
+                except Exception:
+                    pass
+            self.proc = None
+            try:
+                p.stdout.close()
+                p.stderr.close()
+            except Exception:
+                pass
+        if got[0] == 0 and not self.err:
+            self.err = "stream မရပါ (path/username/password စစ်ပါ)"
+        return got[0] > 0
+
+
+# --------------------------------------------------------------------------
+# CCTV registry (persisted in cctv.json)
+# --------------------------------------------------------------------------
+def cctv_id(ip):
+    return "cctv-" + re.sub(r"[^0-9A-Za-z]+", "-", ip).strip("-")
+
+
+def mask_url(u):
+    return re.sub(r"(rtsp://[^:/@]+):[^@]*@", r"\1:***@", u or "")
+
+
+def rtsp_candidates(ip, user="", pwd="", vendor=""):
+    """Try the paths that real cameras use, most likely first."""
+    cred = ""
+    if user:
+        cred = "%s:%s@" % (quote(user, safe=""), quote(pwd or "", safe=""))
+    base = "rtsp://%s%s:554" % (cred, ip)
+    common = ["/Streaming/Channels/101",            # Hikvision
+              "/cam/realmonitor?channel=1&subtype=0",  # Dahua
+              "/user=%s&password=%s&channel=1&stream=0.sdp?" % (quote(user or "admin", safe=""),
+                                                                quote(pwd or "", safe="")),  # XMEye
+              "/live/ch0", "/stream1", "/h264", "/1/1", "/live.sdp", "/video1", "/"]
+    v = (vendor or "").lower()
+    if "hik" in v:
+        order = common
+    elif "dahua" in v:
+        order = [common[1]] + [c for c in common if c != common[1]]
+    elif "xmeye" in v or "general" in v:
+        order = [common[2]] + [c for c in common if c != common[2]]
+    else:
+        order = common
+    return [base + c for c in order]
+
+
+def save_cctv():
+    try:
+        data = [{"ip": c["ip"], "name": c["name"], "vendor": c["vendor"],
+                 "url": c["url"], "user": c.get("user", "")} for c in CCTV.values()]
+        tmp = CCTV_FILE + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(data, f, ensure_ascii=False, indent=2)
+        os.chmod(tmp, 0o600)
+        os.replace(tmp, CCTV_FILE)
+    except OSError:
+        pass
+
+
+def load_cctv(start=True):
+    try:
+        with open(CCTV_FILE, encoding="utf-8") as f:
+            items = json.load(f)
+    except (OSError, ValueError):
+        return
+    for it in items if isinstance(items, list) else []:
+        ip = str(it.get("ip") or "").strip()
+        if not ip:
+            continue
+        urls = [it.get("url")] if it.get("url") else rtsp_candidates(
+            ip, it.get("user", ""), "", it.get("vendor", ""))
+        add_cctv(ip, it.get("name") or ip, it.get("vendor", ""), urls,
+                 save=False, start=start, user=it.get("user", ""), url=it.get("url") or "")
+
+
+def add_cctv(ip, name="", vendor="", urls=None, save=True, start=True,
+             user="", url=""):
+    did = cctv_id(ip)
+    urls = [u for u in (urls or []) if u]
+    with LOCK:
+        old = CAMS.get(did)
+        dev = DEVICES.get(did)
+        if dev is None:
+            dev = new_device(did, "cctv")
+            DEVICES[did] = dev
+        dev["kind"] = "cctv"
+        dev["net"] = CCTV_NET
+        dev["ip"] = ip
+        dev["vendor"] = vendor
+        dev["rtsp"] = mask_url(urls[0] if urls else "")
+        dev["last"] = max(dev.get("last", 0.0), time.time())
+        CCTV[did] = {"id": did, "ip": ip, "name": name or (vendor + " " + ip).strip(),
+                     "vendor": vendor, "url": url or (urls[0] if urls else ""),
+                     "user": user, "urls": urls}
+    if old:
+        old.stop()
+    cam = RtspCam(did, urls, ip=ip, vendor=vendor)
+    CAMS[did] = cam
+    if start:
+        cam.start()
+    if save:
+        save_cctv()
+    log_event("cctv", did, "added " + (vendor or ip))
+    return did
+
+
+def remove_cctv(did):
+    cam = CAMS.pop(did, None)
+    if cam:
+        cam.stop()
+    with LOCK:
+        CCTV.pop(did, None)
+        DEVICES.pop(did, None)
+    save_cctv()
+    log_event("cctv", did, "removed")
+
+
+def cctv_list():
+    out = []
+    now = time.time()
+    for did, c in list(CCTV.items()):
+        cam = CAMS.get(did)
+        d = DEVICES.get(did) or {}
+        out.append({
+            "id": did, "ip": c["ip"], "name": c["name"], "vendor": c["vendor"],
+            "url": mask_url(c["url"]), "user": c.get("user", ""),
+            "online": (now - d.get("last", 0)) < DEVICE_STALE_SEC,
+            "frames": cam.frames_ok if cam else 0,
+            "error": cam.err if cam else "",
+            "working": bool(cam and cam.working_url),
+        })
+    return out
+
+
+# --------------------------------------------------------------------------
+# LAN scan (WiFi -> devices -> cameras), runs in a background thread
+# --------------------------------------------------------------------------
+def start_scan():
+    if SCAN["running"]:
+        return False
+    SCAN.update({"running": True, "stage": "စတင်နေသည်…", "progress": 0,
+                 "found": [], "error": "", "at": 0.0, "subnet": "", "count": 0})
+    threading.Thread(target=_scan_thread, daemon=True).start()
+    return True
+
+
+def _scan_thread():
+    try:
+        if lan_scan is None:
+            raise RuntimeError("lan_scan.py မတွေ့ပါ")
+        iface = lan_scan.default_iface()
+        ip, prefix = lan_scan.iface_ipv4(iface)
+        if not ip:
+            raise RuntimeError("WiFi interface/IP မတွေ့ပါ — server က WiFi ချိတ်ထားတဲ့ Mac ပေါ်မှာ run ပါ")
+        if ip.startswith(("127.", "10.0.2.", "172.16.", "172.17.")) and os.environ.get("OWN_SUBNET") is None:
+            # still allow docker/VM testing but tell the user what we see
+            pass
+        prefix = 24
+        SCAN["subnet"] = "%s/%d" % (ip, prefix)
+        hosts = lan_scan.subnet_hosts(ip, prefix)
+        SCAN["stage"] = "ping sweep — %d host" % len(hosts)
+        alive = lan_scan.ping_sweep(hosts)
+        arp = lan_scan.read_arp()
+        prefix3 = ".".join(ip.split(".")[:3]) + "."
+        cand = sorted({h for h in (set(alive) | {k for k in arp if k.startswith(prefix3)})})
+        onvif = {}
+        try:
+            SCAN["stage"] = "ONVIF discovery"
+            onvif = lan_scan.onvif_discover(2.0)
+        except Exception:
+            onvif = {}
+        cand = sorted(set(cand) | set(onvif.keys()))
+        SCAN["stage"] = "port scan — device %d ခု" % len(cand)
+        found = []
+        for i, h in enumerate(cand):
+            SCAN["progress"] = int(90 * i / max(1, len(cand)))
+            r = lan_scan.scan_host(h, lan_scan.DEFAULT_PORTS, 0.35, True)
+            r["mac"] = arp.get(h, "")
+            r["vendor"] = lan_scan.vendor_of(r["mac"]) if r["mac"] else ""
+            r["name"] = lan_scan.reverse_name(h)
+            if h in onvif:
+                r["notes"].append("ONVIF: " + onvif[h][0])
+            rtsp_ok = any(n.startswith("RTSP:") for n in r["notes"])
+            kind, extra = lan_scan.classify(r["ports"], r["vendor"], r["server"], r["title"], rtsp_ok)
+            r["kind"] = kind
+            r["notes"] = extra + r["notes"]
+            r["is_cam"] = (kind == "IP camera")
+            r["did"] = cctv_id(h) if r["is_cam"] else ""
+            r["added"] = r["did"] in CCTV if r["is_cam"] else False
+            r["rtsp"] = ("rtsp://%s:554/" % h) if r["is_cam"] else ""
+            found.append(r)
+        SCAN["found"] = found
+        SCAN["count"] = len(found)
+        SCAN["progress"] = 100
+        SCAN["at"] = time.time()
+        SCAN["stage"] = "ပြီးပါပြီ — device %d ခု" % len(found)
+        log_event("scan", SCAN["subnet"], "%d devices" % len(found))
+    except Exception as e:
+        SCAN["error"] = str(e)
+        SCAN["stage"] = "မအောင်မြင်ပါ"
+    finally:
+        SCAN["running"] = False
 
 
 # --------------------------------------------------------------------------
@@ -838,6 +1323,12 @@ class Handler(BaseHTTPRequestHandler):
             ]
             return self._json(res)
 
+        if path == "/cctv/scan":
+            if not self._authorized():
+                return self._send(403, "forbidden", "text/plain")
+            return self._json({"ok": True, "scan": dict(SCAN), "cams": cctv_list(),
+                               "ffmpeg": bool(FFMPEG)})
+
         if path == "/offline":
             return self._serve_static("offline.html")
 
@@ -866,7 +1357,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(403, "forbidden", "text/plain")
             now = time.time()
             with LOCK:
-                for did in [k for k, v in DEVICES.items() if now - v["last"] > DEVICE_FORGET_SEC]:
+                for did in [k for k, v in DEVICES.items()
+                            if v.get("kind") != "cctv" and now - v["last"] > DEVICE_FORGET_SEC]:
                     DEVICES.pop(did, None)
                 devices = [sanitize_device(v) for v in DEVICES.values()]
             nets = {}
@@ -960,6 +1452,11 @@ class Handler(BaseHTTPRequestHandler):
             if not self._authorized():
                 return self._send(403, "forbidden", "text/plain")
             return self._handle_control(path, qs)
+
+        if path in ("/cctv/scan", "/cctv/add", "/cctv/remove", "/cctv/test"):
+            if not self._authorized():
+                return self._send(403, "forbidden", "text/plain")
+            return self._handle_cctv(path, qs)
 
         return self._send(404, "not found", "text/plain")
 
@@ -1074,51 +1571,7 @@ class Handler(BaseHTTPRequestHandler):
         motion = to_float((qs.get("motion") or ["0"])[0])
         net = clean_label((qs.get("net") or [""])[0])
         ip = self._client_ip()
-        now = time.time()
-
-        with LOCK:
-            d = DEVICES.get(did)
-            if d is None:
-                d = new_device(did)
-                DEVICES[did] = d
-            if net:
-                if net != d.get("net"):
-                    log_event("net", did, net)
-                d["net"] = net
-            if ip:
-                d["ip"] = ip
-            d["jpeg"] = body
-            d["seq"] += 1
-            d["frames"] += 1
-            d["last"] = now
-            if w and h:
-                d["w"], d["h"] = w, h
-            d["recent"].append(now)
-            d["recent"] = [t for t in d["recent"] if now - t <= 3.0]
-            if len(d["recent"]) >= 2 and d["recent"][-1] > d["recent"][0]:
-                d["fps"] = round((len(d["recent"]) - 1) / (d["recent"][-1] - d["recent"][0]), 1)
-
-            d["motion"] = motion
-            if motion >= MOTION_THRESH:
-                if now - d["motion_ts"] > 1.0:
-                    d["motion_events"] += 1
-                    log_event("motion", did, f"score {motion:.3f}")
-                    if CONFIG["snap_on_motion"] and (now - d["last_snap"]) >= SNAP_COOLDOWN_SEC:
-                        name = save_motion_snapshot(did, body)
-                        if name:
-                            d["last_snap"] = now
-                            d["snapshots"] += 1
-                            log_event("snapshot", did, name)
-                d["motion_ts"] = now
-                d["last_motion"] = now
-
-            rec = d["rec"]
-            if rec is None and d["auto_record"] and motion >= MOTION_THRESH:
-                rec = Recorder(did, d["w"], d["h"], d["fps"], "motion")
-                d["rec"] = rec
-                log_event("record", did, "auto start")
-            if rec is not None:
-                rec.feed(body, d["seq"])
+        ingest_frame(did, body, w, h, motion, net, ip, "phone")
         return self._send(200, '{"ok":true}', "application/json")
 
     def _handle_control(self, path, qs):
@@ -1163,6 +1616,69 @@ class Handler(BaseHTTPRequestHandler):
             "motion_threshold": round(MOTION_THRESH, 4),
             "config": dict(CONFIG),
         })
+
+    # -- CCTV (RTSP) control ----------------------------------------------
+    def _handle_cctv(self, path, qs):
+        def q(name, default=""):
+            return (qs.get(name) or [default])[0].strip()
+
+        if path == "/cctv/scan":
+            started = start_scan()
+            return self._json({"ok": True, "started": started, "scan": dict(SCAN)})
+
+        if path == "/cctv/add":
+            ip = q("ip")
+            if not re.fullmatch(r"(\d{1,3}\.){3}\d{1,3}", ip) or not all(0 <= int(x) <= 255 for x in ip.split(".")):
+                return self._json({"ok": False, "error": "IP မမှန်ပါ"}, 400)
+            user, pwd = q("user"), q("pass")
+            url, sub = q("url"), q("path")
+            vendor, name = q("vendor"), q("name")
+            if url:
+                if not re.match(r"^(rtsps?|https?)://", url, re.I):
+                    return self._json({"ok": False, "error": "rtsp:// နဲ့ စရမယ်"}, 400)
+                urls = [url]
+            elif sub:
+                cred = ("%s:%s@" % (quote(user, safe=""), quote(pwd, safe=""))) if user else ""
+                urls = ["rtsp://%s%s:554%s" % (cred, ip, sub if sub.startswith("/") else "/" + sub)]
+            else:
+                urls = rtsp_candidates(ip, user, pwd, vendor)
+            did = add_cctv(ip, name or (vendor + " " + ip).strip(), vendor, urls,
+                           user=user, url=url or urls[0])
+            return self._json({"ok": True, "id": did, "trying": len(urls),
+                               "url": mask_url(url or urls[0])})
+
+        if path == "/cctv/remove":
+            did = q("id")
+            if not did:
+                ip = q("ip")
+                did = cctv_id(ip) if ip else ""
+            if did not in CCTV:
+                return self._json({"ok": False, "error": "မတွေ့ပါ"}, 404)
+            remove_cctv(did)
+            return self._json({"ok": True})
+
+        if path == "/cctv/test":
+            url = q("url")
+            if not re.match(r"^(rtsps?|https?)://", url, re.I):
+                return self._json({"ok": False, "error": "rtsp:// နဲ့ စရမယ်"}, 400)
+            if not FFMPEG:
+                return self._json({"ok": False, "error": "ffmpeg မရှိပါ"}, 400)
+            cmd = [FFMPEG, "-hide_banner", "-loglevel", "error", "-nostdin"]
+            if url.lower().startswith("rtsp"):
+                cmd += ["-rtsp_transport", "tcp"]
+            cmd += ["-rw_timeout", "6000000", "-probesize", "500000",
+                    "-analyzeduration", "1000000",
+                    "-i", url, "-frames:v", "1", "-f", "null", "-"]
+            try:
+                p = subprocess.run(cmd, capture_output=True, text=True, timeout=15)
+                err = (p.stderr or "").strip().splitlines()[-2:]
+                return self._json({"ok": p.returncode == 0, "error": " | ".join(err)})
+            except subprocess.TimeoutExpired:
+                return self._json({"ok": False, "error": "timeout (15s)"})
+            except Exception as e:
+                return self._json({"ok": False, "error": str(e)})
+
+        return self._json({"ok": False, "error": "unknown"}, 404)
 
     # -- MJPEG stream for the viewer --------------------------------------
     def _stream_mjpeg(self, did):
@@ -1225,6 +1741,8 @@ def main():
                     help="Port shown in the phone URL (default: --port). Use 443 behind a tunnel.")
     ap.add_argument("--motion-threshold", type=float, default=MOTION_THRESH,
                     help="Motion score (0..1) above which a frame counts as motion")
+    ap.add_argument("--no-cctv", action="store_true",
+                    help="Do not auto-start saved RTSP cameras on boot")
     args = ap.parse_args()
 
     MOTION_THRESH = max(0.001, min(0.5, args.motion_threshold))
@@ -1266,6 +1784,8 @@ def main():
     ctx.load_cert_chain(certfile=cert, keyfile=key)
     httpd.socket = ctx.wrap_socket(httpd.socket, server_side=True)
     threading.Thread(target=janitor, daemon=True).start()
+    if not args.no_cctv:
+        load_cctv(start=True)
 
     pub_port = args.public_port or args.port
     port_part = "" if pub_port == 443 else f":{pub_port}"
@@ -1287,12 +1807,10 @@ def main():
     print(f"  Recordings   : {RECORD_DIR}")
     print(f"  Snapshots    : {SNAP_DIR}")
     print(f"  Motion thresh: {MOTION_THRESH}")
+    print(f"  CCTV / RTSP  : {len(CCTV)} saved · ffmpeg {'✓ ' + FFMPEG if FFMPEG else '✗ (brew install ffmpeg)'}")
     print("-" * 68)
-    print("  Phone မှာ: WiFi ချိတ် -> browser ဖွင့် -> ပေါ်လာတဲ့ URL ထည့်")
-    print("            -> 'Advanced / Proceed' (self-signed cert) -> ▶ စတင်ပါ")
-    print("            -> camera permission ခွင့်ပြုပါ")
-    print("  PC မှာ   : viewer URL ဖွင့်ပြီး live tiles ကြည့်ပါ")
-    print("  ရပ်ရန်    : Ctrl+C (သို့) ဖုန်းပေါ်က ■ ရပ်ပါ")
+    print("  CCTV ကြည့်ရန် : viewer ထဲက “WiFi စကင်မယ်” → camera ရွေး → user/pass ထည့်")
+    print("  ဖုန်း (မလိုအပ်): ဖုန်း camera ကို သုံးချင်ရင် Phone URL ကို browser မှာဖွင့်")
     print("  WiFi/hotspot ပြောင်းရင် server ကို ပြန် restart လုပ်ပါ —")
     print("  IP အသစ်အတွက် cert နဲ့ URL ကို အလိုအလျောက် ပြန်ထုတ်ပေးပါမယ်")
     print("=" * 68)

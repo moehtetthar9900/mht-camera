@@ -1,4 +1,57 @@
-# OwnCam — ကိုယ်ပိုင် ဖုန်း camera ကို ကိုယ်ပိုင် WiFi ပေါ်ကနေ လှမ်းကြည့်တဲ့ Tool
+# MHT Camera — WiFi CCTV viewer (v4) · ကိုယ်ပိုင် WiFi ပေါ်က CCTV / ဖုန်း camera ကို လှမ်းကြည့်တဲ့ Tool
+
+> **ဒီ folder = `mht-camera (2)` — MacBook အတွက် ဆက်လုပ်တဲ့ မိတ္တူ။**
+> အရင် လုပ်ခဲ့သမျှ (v1–v3, Firebase, PWA, VPS/Cloudflare setup) ကို `../mht-camera (1)/` မှာ
+> ပြောင်းမထားဘဲ သိမ်းထားတယ်။ ဒီ folder က (1) ကို ပွားထားတာ ဖြစ်လို့ အားလုံး ပါပြီ။
+>
+> **အသစ်ထည့်ထားတာ (MacBook):** `lan_scan.py` — WiFi ပေါ်က device / IP camera ရှာပေးတဲ့ script
+> (အောက်မှာ "MacBook — LAN scan" ကို ကြည့်ပါ)
+
+## 🎯 WiFi CCTV Tool — v4 (အခု site ရဲ့ အဓိက လုပ်ငန်းတာဝန်)
+
+အခုကစပြီး ဒီ site က **WiFi တူတဲ့ CCTV (IP camera) တွေကို ကြည့်တဲ့ tool** ဖြစ်ပါတယ်။
+ဖုန်း camera (OwnCam) လမ်းကြောင်းက ဆက်ရှိပေမယ့် ဇာတ်ကောင်က CCTV ပါ။
+
+```
+[ Mac (server) ]  ──(1) ping sweep + ARP + port scan──▶  WiFi ပေါ်က device စာရင်း
+                  ──(2) RTSP/ONVIF probe──────────────▶  ဘယ်ဟာ camera လဲ
+                  ──(3) ffmpeg -i rtsp://… ───────────▶  JPEG frames (RAM)  ──▶ viewer tiles
+```
+
+**အသုံးပြုနည်း (၃ ဆင့်)**
+
+1. Mac မှာ `python3 owncam_server.py` (ffmpeg လိုတယ် — `brew install ffmpeg`)
+2. Viewer ဖွင့် → **📷 WiFi CCTV** panel → **WiFi စကင်မယ်**
+3. တွေ့လာတဲ့ camera row မှာ user/pass ထည့် → **ချိတ်မယ်** → tile ပေါ်လာ → နှိပ်ကြည့်
+
+| လုပ်ဆောင်ချက် | ဘယ်လိုလုပ်သလဲ |
+|---|---|
+| **WiFi စကင်နာ** | `/cctv/scan` — background thread: ping sweep (254 host) → ARP/MAC → vendor → port scan (554/8554/8000/37777/34567/9100/62078 …) → RTSP `OPTIONS` + HTTP `<title>` + ONVIF WS-Discovery |
+| **camera ခွဲခြားခြင်း** | `lan_scan.classify()` — IP camera / Router / Printer / iPhone / Computer … ; camera ကို `CAMERA` tag နဲ့ ပြ |
+| **stream ဆွဲခြင်း** | `RtspCam` worker — `ffmpeg -rtsp_transport tcp -i rtsp://… -filter_complex split` → MJPEG (pipe:1) + 64×48 gray (pipe:n) |
+| **motion detection** | gray pipe ရဲ့ mean-abs-frame-diff (0..1) — ဖုန်း page နဲ့ အတူတူ score; motion ဆို badge + sound + snapshot + auto record |
+| **user/pass မသိရင်** | `rtsp_candidates()` က Hikvision `/Streaming/Channels/101`, Dahua `/cam/realmonitor?channel=1&subtype=0`, XMEye, `/live/ch0`, `/stream1` … ကို တစ်ခုချင်း စမ်းပေးတယ် (မအောင်ရင် နောက်ဟာ) |
+| **ကိုယ်တိုင်ထည့်ခြင်း** | panel က RTSP URL အကွက်မှာ `rtsp://user:pass@192.168.1.64:554/…` ထည့် → ထည့်မယ် |
+| **သိမ်းထားခြင်း** | ချိတ်ထားတဲ့ camera တွေ `cctv.json` (0600) မှာ သိမ်း → server restart ရင် အလိုအလျောက် ပြန်ချိတ် (`--no-cctv` နဲ့ ပိတ်နိုင်) |
+| **ဖျက်ခြင်း** | row က **ဖျက်မယ်** → worker ရပ်၊ `cctv.json` ကနေ ဖျက် |
+
+**Endpoint အသစ်များ (အားလုံး login လိုတယ်)**
+
+| Method | Path | လုပ်ဆောင်ချက် |
+|---|---|---|
+| GET | `/cctv/scan` | စကင်နေ အခြေအနေ (`running`, `stage`, `progress`, `found`) + ချိတ်ထားတဲ့ camera စာရင်း (`cams`) + `ffmpeg` ရှိမရှိ |
+| POST | `/cctv/scan` | စကင်န စရန် (background) |
+| POST | `/cctv/add?ip=&user=&pass=&vendor=&name=&url=&path=` | camera ထည့်/ချိတ် (url မပေးရင် candidate path တွေ အလိုအလျောက်စမ်း) |
+| POST | `/cctv/remove?id=` | ဖျက် |
+| POST | `/cctv/test?url=` | URL တစ်ခု အလုပ်လုပ်မလုပ် ffmpeg နဲ့ ၁ frame စမ်း |
+
+**မှတ်ချက် —** CCTV device တွေက `DEVICES` ထဲမှာ `kind: "cctv"`, `net: "CCTV"` နဲ့ ဝင်လာလို့
+`/status`, `/live`, `/snapshot`, `/record`, `/autorecord`, recordings list အားလုံး အတိုင်း အလုပ်လုပ်တယ်။
+ဒါကြောင့် **Record / Auto on motion / Snapshot** တွေက CCTV အတွက်လည်း ရပါတယ်။
+
+**ဘာမလုပ်နိုင်လဲ (သိထားရမယ်) —** ဖုန်း (Android/iPhone) ရဲ့ camera ကို app/page မရှိဘဲ
+လှမ်းဖွင့်လို့ မရပါ။ စကင်နာက ဖုန်းကို device အဖြစ်ပဲ မြင်တယ်။ stream ပေးထားတဲ့
+IP camera / CCTV / phone ပေါ်က IP Webcam app မျိုးကိုပဲ ချိတ်ကြည့်နိုင်တယ်။
 
 ဒီ tool က **ကိုယ့်ဖုန်းတွေရဲ့ camera ကို ကိုယ့် PC ကနေ live ကြည့်ဖို့** အတွက် ဖြစ်ပါတယ်။
 ဖုန်းမှာ app သွင်းစရာ မလိုဘဲ **ဖုန်း browser ကနေတင်** camera ဖွင့်ပြီး ကိုယ့် PC ဆီ ပို့ပါတယ်။
@@ -133,10 +186,50 @@ Install လုပ်ပြီးရင် —
 | GET | `/recordings/<name>.avi` | Recording ဖိုင် download |
 | GET | `/status` | Devices + motion + recording state + recordings list |
 
+## MacBook — LAN scan (`lan_scan.py`)
+
+WiFi ပေါ်မှာ ဘယ်က device တွေ ရှိလဲ၊ ဘယ်ဟာ IP camera လဲ ကို MacBook ကနေ စစ်ပေးတဲ့ script။
+Python 3 standard library ပဲ လိုတယ် — `pip install` မလို၊ `sudo` မလို။
+
+```bash
+cd "mht-camera (2)"
+python3 lan_scan.py                      # WiFi subnet တစ်ခုလုံး (default en0)
+python3 lan_scan.py --cidr 192.168.1.0/24
+python3 lan_scan.py --json devices.json  # viewer/server အတွက် JSON သိမ်း
+python3 lan_scan.py --arp-only           # ping မလုပ်ဘဲ ARP cache ပဲ ဖတ် (အမြန်)
+python3 lan_scan.py --ports 80,554,8000  # port စာရင်း ကိုယ်တိုင်သတ်မှတ်
+```
+
+လုပ်ဆောင်ချက် ၅ ဆင့် —
+
+| ဆင့် | လုပ်တာ |
+|---|---|
+| 1 | default route interface (en0) ရဲ့ IP/netmask → subnet (သင့်အိမ် WiFi ဆို /24) |
+| 2 | 254 host ကို ping sweep (thread 64) → ရှင်နေတဲ့ IP စာရင်း |
+| 3 | `arp -an` → IP ↔ MAC; MAC prefix ကနေ vendor (Apple, Xiaomi, Hikvision, Dahua …) |
+| 4 | port scan: 80/443/554/8554/8000/8080/37777/34567/9100/62078 … (~30 port) |
+| 5 | အတည်ပြုချက် — RTSP `OPTIONS` (camera အမှန် ဟုတ်မဟုတ်), HTTP `Server`/`<title>`, ONVIF WS-Discovery (multicast 239.255.255.250:3702) |
+
+ရလဒ် —
+
+```
+IP              MAC               VENDOR           KIND          DETAIL
+192.168.1.1     a4:2b:b0:11:22:33 TP-Link          Router        ports 80,443 | TP-LINK Wireless Router
+192.168.1.23    44:19:b6:aa:bb:cc Hikvision        IP camera     ports 80,554,8000 | RTSP stream | Hikvision-style
+192.168.1.31    3c:ef:8c:00:11:22 Dahua            IP camera     ports 80,554,37777 | RTSP stream | Dahua
+192.168.1.44    8c:77:12:aa:bb:cc Samsung          iPhone / iPad ports 62078 | iPhone of Verse
+```
+
+- **IP camera** တွေအတွက် `rtsp://<ip>:554/` URL ကို အဆုံးမှာ ပေးတယ် → VLC ထဲထည့်ပြီး ကြည့်လို့ရ (username/password လိုတတ်တယ်)
+- **ဖုန်း (Android/iPhone)** က ဒီ scan မှာ device အဖြစ် ပေါ်လာမယ်၊ ဒါပေမယ့် **camera မပေါ်ဘူး** — ဖုန်းက camera ပို့နေမှ (OwnCam page/app run နေမှ) သာ တွေ့နိုင်တယ်။
+- `--json` ဖိုင်ကို server ရဲ့ `/lan/scan` endpoint နဲ့ viewer panel မှာ ဆက်ပြဖို့ သုံးလို့ရမယ် (နောက်ဆင့်)
+
 ## Files
 
 | File | အလုပ်လုပ်ပုံ |
 |---|---|
+| `lan_scan.py` | MacBook/Linux ကနေ WiFi ပေါ်က device + IP camera ရှာတဲ့ script (stdlib only) |
+| `cctv.json` | ချိတ်ထားတဲ့ RTSP camera စာရင်း (runtime — git မတင်၊ 0600) |
 | `owncam_server.py` | PC ပေါ်မှာ run တဲ့ HTTPS server — ဖုန်း page နဲ့ viewer page ကို serve၊ frame တွေလက်ခံပြီး MJPEG stream ပြန်ပို့ |
 | `static/phone.html` | ဖုန်း browser မှာဖွင့်တဲ့ page — camera ဖွင့်/ရပ်၊ ရှေ့/နောက်ကင်မရာ၊ အရည်အသွေး၊ fps ရွေးလို့ရ |
 | `static/viewer.html` | PC မှာဖွင့်တဲ့ viewer — live tile, motion alert/sound, ● Record, auto on motion, snapshot, fullscreen, recordings list |
