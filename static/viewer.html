@@ -243,6 +243,21 @@ section h2 span{font-size:11.5px;color:var(--faint);font-weight:600;letter-spaci
 
 .note{margin:14px 2px 0;font-size:11.5px;color:var(--faint);line-height:1.7;text-align:center}
 
+
+/* ---------- wifi check ---------- */
+.check{padding:16px 18px;margin-bottom:14px}
+.crow{display:flex;gap:10px;align-items:flex-end;flex-wrap:wrap}
+.fld{flex:1;min-width:130px}
+.fld label{display:block;font-size:10.5px;letter-spacing:1.2px;text-transform:uppercase;color:var(--faint);margin-bottom:6px}
+.fld input{width:100%;border:1px solid var(--line);background:rgba(255,255,255,.72);border-radius:14px;
+  padding:11px 13px;font-size:13.5px;color:var(--ink);outline:none;font-variant-numeric:tabular-nums}
+.fld input:focus{border-color:rgba(139,109,255,.6);box-shadow:0 0 0 3px rgba(139,109,255,.14)}
+.cres{margin-top:12px;font-size:12px;color:var(--muted);line-height:1.8;display:none}
+.cres.show{display:block}
+.cres b{color:var(--ink)}
+.cres .ok{color:#1f8a61}
+.cres .warn{color:#b9722a}
+.cres .bad{color:#c8473e}
 /* ---------- mobile ---------- */
 @media (max-width:640px){
   .wrap{padding:12px 11px 0}
@@ -288,6 +303,22 @@ section h2 span{font-size:11.5px;color:var(--faint);font-weight:600;letter-spaci
     <h2 id="netName">—</h2>
     <div class="count" id="summary">ရှာနေသည်...</div>
     <div class="chips" id="netChips"></div>
+  </section>
+
+
+  <section class="check glass">
+    <div class="crow">
+      <div class="fld">
+        <label>Router IP</label>
+        <input id="routerIp" value="192.168.1.1" inputmode="decimal" autocomplete="off">
+      </div>
+      <div class="fld">
+        <label>WiFi name (SSID)</label>
+        <input id="ssidIn" placeholder="Home WiFi" autocomplete="off">
+      </div>
+      <button class="btn primary" id="checkBtn" type="button">စစ်မယ်</button>
+    </div>
+    <div class="cres" id="checkRes"></div>
   </section>
 
   <div class="rail" id="rail"></div>
@@ -537,6 +568,7 @@ section h2 span{font-size:11.5px;color:var(--faint);font-weight:600;letter-spaci
 
     var cur = nets.filter(function (n) { return n.key === active; })[0] || nets[0] || null;
     netName.textContent = cur ? cur.name : 'No network';
+    if (cur && !ssidIn.value) ssidIn.value = cur.name;
     var on = list.filter(function (d) { return d.online; }).length;
     summary.textContent = list.length
       ? (on + ' online · ' + list.length + ' device' + (list.length > 1 ? 's' : ''))
@@ -679,6 +711,66 @@ section h2 span{font-size:11.5px;color:var(--faint);font-weight:600;letter-spaci
       evList.appendChild(row);
     });
   }
+
+
+  // ---------- router / wifi check ----------
+  var routerIp = $('routerIp'), ssidIn = $('ssidIn'), checkBtn = $('checkBtn'), checkRes = $('checkRes');
+  try {
+    var savedIp = localStorage.getItem('mhtcam.routerIp');
+    var savedSsid = localStorage.getItem('mhtcam.ssid');
+    if (savedIp) routerIp.value = savedIp;
+    if (savedSsid) ssidIn.value = savedSsid;
+  } catch (e) {}
+
+  checkBtn.addEventListener('click', async function () {
+    var ip = routerIp.value.trim();
+    var ssid = ssidIn.value.trim();
+    try {
+      localStorage.setItem('mhtcam.routerIp', ip);
+      localStorage.setItem('mhtcam.ssid', ssid);
+    } catch (e) {}
+    checkBtn.disabled = true;
+    checkRes.classList.add('show');
+    checkRes.innerHTML = 'စစ်နေသည်...';
+    try {
+      var r = await fetch('/lan/probe?ip=' + encodeURIComponent(ip) + '&ssid=' + encodeURIComponent(ssid),
+        { cache: 'no-store' });
+      var d = await r.json();
+      if (!r.ok || !d.ok) throw new Error(d.error || ('HTTP ' + r.status));
+      var out = [];
+      if (d.reachable) {
+        out.push('<span class="ok">● Router ' + d.ip + ' ရောက်သည်</span> — port ' + d.open_ports.join(', '));
+      } else if (!d.lan_side) {
+        out.push('<span class="warn">● Router ' + d.ip + ' ကို မရောက်နိုင်ပါ</span> — server က internet ပေါ် (VPS) မှာရှိလို့ ' +
+          '<b>' + d.ip + '</b> လို LAN IP ကို လှမ်းမမြင်နိုင်ဘူး။ ဒီစစ်ဆေးမှုကို server ကို အိမ် WiFi ထဲက PC မှာ run မှ ရပါမယ်။');
+      } else {
+        out.push('<span class="bad">● Router ' + d.ip + ' မရောက်ပါ</span> — IP မှန်မှန်နဲ့ WiFi ချိတ်ထားသလား စစ်ပါ (gateway IP ကို router admin မှာ ကြည့်ပါ)');
+      }
+      var gd = d.group_devices || [];
+      if (gd.length) {
+        out.push('<span class="ok">● WiFi “' + (ssid || d.ssid || '') + '” မှာ device ' + gd.length + ' ခု</span> — ' +
+          gd.map(function (x) { return '<b>' + x.id + '</b>' + (x.online ? ' 🟢' : ' ⚪'); }).join(', '));
+      } else {
+        out.push('<span class="warn">● WiFi “' + (ssid || '—') + '” မှာ device မတွေ့ပါ</span> — ' +
+          'ဖုန်းတွေက camera page ကို တစ်ခါဖွင့်ပြီး ▶ စတင်ပါ နှိပ်ထားရမယ် (browser က ဖုန်း camera ကို ခွင့်ပြုချက်မရှိဘဲ ဖွင့်ခွင့်မပြုပါ)။ ' +
+          'တစ်ခါ ဖွင့်ပြီးရင် ထို ဖုန်းက home screen မှာ install လုပ်ထားရင် နောက်တစ်ခါ နှိပ်ရုံနဲ့ အလိုအလျောက် ချိတ်ပါမယ်။');
+      }
+      if ((d.arp || []).length) {
+        out.push('ARP: ' + d.arp.slice(0, 8).map(function (a) { return a.ip; }).join(', '));
+      }
+      checkRes.innerHTML = out.map(function (l) { return '<div>' + l + '</div>'; }).join('');
+      // use the SSID as the active group filter when it matches
+      if (ssid && devices.some(function (x) { return (x.net || '').toLowerCase() === ssid.toLowerCase(); })) {
+        selNet = ssid;
+        try { localStorage.setItem('mhtcam.net', ssid); } catch (e) {}
+        netSig = '';
+        poll();
+      }
+    } catch (err) {
+      checkRes.innerHTML = '<span class="bad">မစစ်နိုင်ပါ: ' + (err && err.message ? err.message : err) + '</span>';
+    }
+    checkBtn.disabled = false;
+  });
 
   // ---------- polling ----------
   async function poll() {

@@ -506,6 +506,43 @@ def clean_label(raw):
     return txt.strip()[:40]
 
 
+def lan_probe(ip, ssid=""):
+    """Best-effort check of a router from wherever this server runs.
+
+    From a VPS the router is unreachable (it is on a private LAN) — the answer
+    says so instead of pretending. When the server runs on the LAN itself the
+    probe reports open web ports and the ARP table it can see.
+    """
+    out = {"ok": True, "ip": ip, "reachable": False, "open_ports": [],
+           "arp": [], "lan_side": False, "server_ip": get_local_ip(), "ssid": ssid}
+    local = out["server_ip"]
+    out["lan_side"] = local.startswith(("192.168.", "10.", "172.16.", "172.17.", "172.18.",
+                                        "172.19.", "172.2", "172.30.", "172.31.", "127."))
+    for port in (80, 443, 8080, 8443):
+        try:
+            with socket.create_connection((ip, port), timeout=1.0):
+                out["open_ports"].append(port)
+                out["reachable"] = True
+        except OSError:
+            pass
+    # neighbours the OS already knows about
+    try:
+        if os.path.exists("/proc/net/arp"):
+            with open("/proc/net/arp") as f:
+                for line in f.read().splitlines()[1:]:
+                    parts = line.split()
+                    if len(parts) >= 4 and parts[3] != "00:00:00:00:00:00":
+                        out["arp"].append({"ip": parts[0], "mac": parts[3]})
+        else:
+            raw = subprocess.run(["arp", "-an"], capture_output=True, text=True, timeout=3).stdout
+            for m in re.finditer(r"\((\d+\.\d+\.\d+\.\d+)\) at ([0-9a-f:]+)", raw):
+                out["arp"].append({"ip": m.group(1), "mac": m.group(2)})
+    except Exception:
+        pass
+    out["arp"] = out["arp"][:40]
+    return out
+
+
 def new_device(did):
     return {
         "id": did, "seq": 0, "frames": 0, "recent": [],
@@ -675,6 +712,48 @@ class Handler(BaseHTTPRequestHandler):
                     "/apple-touch-icon.png", "/favicon.png", "/favicon.ico"):
             name = "favicon.png" if path == "/favicon.ico" else path.lstrip("/")
             return self._serve_static(name, "image/png")
+
+        if path == "/manifest-phone.json":
+            t = (qs.get("t") or [""])[0]
+            nm = clean_label((qs.get("name") or ["Camera"])[0]) or "Camera"
+            start = "/?t=" + quote(t) + "&name=" + quote(nm)
+            return self._json({
+                "name": "MHT Camera — " + nm,
+                "short_name": nm[:12],
+                "id": "/phone",
+                "start_url": start,
+                "scope": "/",
+                "display": "standalone",
+                "orientation": "any",
+                "background_color": "#0b1020",
+                "theme_color": "#0b1020",
+                "icons": [
+                    {"src": "/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any"},
+                    {"src": "/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any"},
+                    {"src": "/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable"},
+                ],
+            })
+
+        if path == "/lan/probe":
+            if not self._authorized():
+                return self._send(403, "forbidden", "text/plain")
+            ip = (qs.get("ip") or [""])[0].strip()
+            v4 = re.fullmatch(r"(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})", ip)
+            host = re.fullmatch(r"[A-Za-z0-9]([A-Za-z0-9\-]*[A-Za-z0-9])?(\.[A-Za-z0-9\-]+)+", ip)
+            if v4:
+                if not all(0 <= int(g) <= 255 for g in v4.groups()):
+                    return self._json({"ok": False, "error": "bad ip"}, 400)
+            elif not host:
+                return self._json({"ok": False, "error": "bad ip"}, 400)
+            ssid = clean_label((qs.get("ssid") or [""])[0])
+            res = lan_probe(ip, ssid)
+            with LOCK:
+                devs = [sanitize_device(v) for v in DEVICES.values()]
+            res["group_devices"] = [
+                {"id": d["id"], "online": d["online"], "net": d["net"], "ip": d["ip"]}
+                for d in devs if not ssid or (d["net"] or "").lower() == ssid.lower()
+            ]
+            return self._json(res)
 
         if path == "/offline":
             return self._serve_static("offline.html")

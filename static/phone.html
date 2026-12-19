@@ -145,8 +145,21 @@ if ('serviceWorker' in navigator) {
 (function () {
   var qs = new URLSearchParams(location.search);
   var token = qs.get('t') || '';
+  try {
+    if (token) localStorage.setItem('owncam.token', token);
+    else token = localStorage.getItem('owncam.token') || '';
+  } catch (e) {}
   var $ = function (id) { return document.getElementById(id); };
   if (qs.get('name')) { $('name').value = qs.get('name'); }
+  // camera-side manifest: installed icon opens straight into the stream page
+  try {
+    var ml = document.querySelector('link[rel=manifest]');
+    if (ml && token) {
+      ml.href = '/manifest-phone.json?t=' + encodeURIComponent(token) +
+                '&name=' + encodeURIComponent(($('name') && $('name').value) || 'Camera');
+    }
+  } catch (e) {}
+
 
   var preview = $('preview');
   var statusEl = $('status');
@@ -362,8 +375,21 @@ if ('serviceWorker' in navigator) {
     }
   }
 
-  startBtn.addEventListener('click', start);
-  stopBtn.addEventListener('click', stop);
+  startBtn.addEventListener('click', function () {
+    try { localStorage.setItem('owncam.autostart', '1'); } catch (e) {}
+    start();
+  });
+  stopBtn.addEventListener('click', function () {
+    try { localStorage.setItem('owncam.autostart', '0'); } catch (e) {}
+    stop();
+  });
+
+  // if this phone was already started once before, connect by itself
+  try {
+    if (localStorage.getItem('owncam.autostart') === '1' && token) {
+      setTimeout(function () { if (!stream) start(); }, 400);
+    }
+  } catch (e) {}
   window.addEventListener('pagehide', stop);
   document.addEventListener('visibilitychange', function () {
     if (document.hidden && timer) {
