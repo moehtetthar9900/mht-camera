@@ -307,6 +307,21 @@ section h2 span{font-size:11.5px;color:var(--faint);font-weight:600;letter-spaci
   .wtile.off .wdot{background:#f0736a}
   .wtile .wroom{font-size:10px;font-weight:600;padding:1px 7px;border-radius:999px;flex:none;
     background:rgba(0,0,0,.5);color:#e8e2ff;text-shadow:none}
+  .wtile .wfps{position:absolute;top:8px;right:9px;font-size:10px;font-weight:700;color:#fff;
+    background:rgba(0,0,0,.5);padding:1px 7px;border-radius:999px;text-shadow:none}
+  .wtile .wsnap{position:absolute;top:6px;left:6px;width:26px;height:26px;border:0;border-radius:9px;
+    background:rgba(0,0,0,.45);color:#fff;font-size:12px;line-height:1;cursor:pointer;display:none;
+    align-items:center;justify-content:center;padding:0}
+  .wtile:hover .wsnap{display:flex}
+  .wtile.motion{box-shadow:0 0 0 2px rgba(240,120,60,.85),0 16px 34px -24px rgba(60,40,120,.9)}
+  .wtile.motion .wdot{background:#f0a63a;box-shadow:0 0 0 4px rgba(240,166,58,.28)}
+  .wtile .wlab .wmv{font-size:9.5px;letter-spacing:.4px;font-weight:800;color:#ffd9b0;display:none}
+  .wtile.motion .wmv{display:inline}
+  /* room filter + mini buttons */
+  .roomchips{display:flex;gap:6px;flex-wrap:wrap;margin:10px 0 2px}
+  .roomchips .chip{padding:4px 10px;font-size:11px}
+  .camrow .btn.mini{padding:6px 9px;font-size:11.5px;line-height:1}
+  .camrow .btn.mini.on{background:rgba(139,109,255,.16);border-color:rgba(139,109,255,.5);color:#5b3fd6}
   /* rename row inside the added-camera list */
   .ceditbox{flex-basis:100%;display:none;gap:8px;align-items:center;flex-wrap:wrap}
   .ceditbox.show{display:flex}
@@ -375,6 +390,7 @@ section h2 span{font-size:11.5px;color:var(--faint);font-weight:600;letter-spaci
     </div>
     <div class="cres" id="cctvMsg"></div>
     <div class="camlist" id="cctvList"></div>
+    <div class="roomchips" id="roomChips"></div>
     <div class="camlist" id="cctvAdded"></div>
   </section>
 
@@ -798,6 +814,8 @@ section h2 span{font-size:11.5px;color:var(--faint);font-weight:600;letter-spaci
   var cctvScanBtn = $('cctvScanBtn'), cctvList = $('cctvList'), cctvAdded = $('cctvAdded');
   var cctvMsg = $('cctvMsg'), cctvUrl = $('cctvUrl'), cctvAddBtn = $('cctvAddBtn'), cctvCount = $('cctvCount');
   var cctvSig = '', addedSig = '', scanPolling = false;
+  var roomFilter = '', roomSig = '';
+  var roomChips = $('roomChips'), devMap = {};
 
   function esc(s) {
     return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) {
@@ -879,24 +897,72 @@ section h2 span{font-size:11.5px;color:var(--faint);font-weight:600;letter-spaci
     }
   }
 
+  function sortCams(cams) {
+    return cams.slice().sort(function (a, b) {
+      var ka = (a.room || '\uffff') + '|' + (a.name || a.ip || '');
+      var kb = (b.room || '\uffff') + '|' + (b.name || b.ip || '');
+      return ka.localeCompare(kb);
+    });
+  }
+
+  function filterCams(cams) {
+    if (!roomFilter) return cams;
+    return cams.filter(function (c) { return (c.room || '') === roomFilter; });
+  }
+
+  function renderRooms(cams) {
+    var rooms = [];
+    cams.forEach(function (c) {
+      var r = c.room || '';
+      if (rooms.indexOf(r) < 0) rooms.push(r);
+    });
+    rooms.sort();
+    if (roomFilter && rooms.indexOf(roomFilter) < 0) roomFilter = '';
+    var sig = rooms.join('|') + '#' + roomFilter;
+    if (sig === roomSig) return;
+    roomSig = sig;
+    if (rooms.length < 2) { roomChips.innerHTML = ''; roomChips.style.display = 'none'; return; }
+    roomChips.style.display = '';
+    roomChips.innerHTML = ['<button class="chip' + (roomFilter === '' ? ' sel' : '') + '" data-room="" type="button">အားလုံး</button>']
+      .concat(rooms.map(function (r) {
+        return '<button class="chip' + (roomFilter === r ? ' sel' : '') + '" data-room="' + esc(r) + '" type="button">' +
+          (r ? esc(r) : 'အခန်းမရှိ') + '</button>';
+      })).join('');
+    Array.prototype.forEach.call(roomChips.querySelectorAll('.chip'), function (b) {
+      b.addEventListener('click', function () {
+        roomFilter = b.getAttribute('data-room') || '';
+        addedSig = ''; wallIds = '';
+        renderAdded(lastCams);
+        renderWall(lastCams);
+      });
+    });
+  }
+
   function renderAdded(cams) {
-    var sig = JSON.stringify(cams.map(function (c) {
-      return [c.id, c.online, c.frames, c.error, c.url, c.name, c.room];
+    var all = sortCams(cams);
+    renderRooms(all);
+    var vis = filterCams(all);
+    var sig = roomFilter + '|' + JSON.stringify(vis.map(function (c) {
+      return [c.id, c.online, c.frames, c.error, c.url, c.name, c.room, c.quality];
     }));
     if (sig === addedSig) return;
     addedSig = sig;
-    if (!cams.length) { cctvAdded.innerHTML = ''; return; }
-    cctvAdded.innerHTML = cams.map(function (c) {
+    if (!vis.length) { cctvAdded.innerHTML = ''; return; }
+    cctvAdded.innerHTML = vis.map(function (c) {
       var st = c.online
         ? '<span class="tag cam">LIVE · ' + c.frames + ' frame</span>'
         : '<span class="tag">ချိတ်နေသည်…</span>';
+      var q = c.quality === 'sub' ? 'SD' : 'HD';
       return '<div class="camrow" data-id="' + esc(c.id) + '">' +
         '<span class="cip">' + esc(c.name || c.ip) + '</span>' + st +
         (c.room ? '<span class="tag room">' + esc(c.room) + '</span>' : '') +
         '<span class="cmeta">' + esc(c.url) + (c.error ? '<small>' + esc(c.error) + '</small>' : '') + '</span>' +
         '<button class="btn cview" type="button">ကြည့်မယ်</button>' +
-        '<button class="btn cedit" type="button" title="နာမည် / အခန်း ပြင်ရန်">✎</button>' +
-        '<button class="btn danger cdel" type="button">ဖျက်မယ်</button>' +
+        '<button class="btn mini cq' + (c.quality === 'sub' ? ' on' : '') + '" type="button" ' +
+          'title="HD (main stream) ↔ SD (sub stream — ပေါ့ပါး)">' + q + '</button>' +
+        '<button class="btn mini crestart" type="button" title="ပြန်ချိတ်မယ်">⟳</button>' +
+        '<button class="btn mini cedit" type="button" title="နာမည် / အခန်း ပြင်ရန်">✎</button>' +
+        '<button class="btn mini danger cdel" type="button" title="ဖျက်မယ်">✕</button>' +
         '<div class="ceditbox">' +
           '<input class="cname" placeholder="နာမည် (ဥပမာ Gate)" value="' + esc(c.name || '') + '" autocomplete="off">' +
           '<input class="croom" placeholder="အခန်း / နေရာ (ဥပမာ ရှေ့ခန်း)" value="' + esc(c.room || '') + '" autocomplete="off">' +
@@ -909,6 +975,36 @@ section h2 span{font-size:11.5px;color:var(--faint);font-weight:600;letter-spaci
         try { localStorage.setItem('mhtcam.selected', selected); } catch (e) {}
         renderSelection();
         if (stage.scrollIntoView) stage.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      });
+    });
+    Array.prototype.forEach.call(cctvAdded.querySelectorAll('.cq'), function (b) {
+      b.addEventListener('click', async function () {
+        var id = b.closest('.camrow').getAttribute('data-id');
+        var next = b.textContent.trim() === 'SD' ? 'main' : 'sub';
+        b.disabled = true; b.textContent = '…';
+        try {
+          var r = await fetch('/cctv/quality?id=' + encodeURIComponent(id) + '&q=' + next,
+            { method: 'POST', cache: 'no-store' });
+          var d = await r.json();
+          if (!d.ok) throw new Error(d.error || ('HTTP ' + r.status));
+          cmsg('<span class="ok">● ' + esc(id.replace(/^cctv-/, '').replace(/-/g, '.')) +
+            ' — ' + (next === 'sub' ? 'SD (sub stream)' : 'HD (main stream)') + ' ပြောင်းနေသည်…</span>');
+        } catch (e) {
+          cmsg('<span class="bad">မပြောင်းနိုင်ပါ: ' + esc(e.message || e) + '</span>');
+        }
+        addedSig = ''; cctvSig = ''; wallIds = '';
+        pollCctv();
+      });
+    });
+    Array.prototype.forEach.call(cctvAdded.querySelectorAll('.crestart'), function (b) {
+      b.addEventListener('click', async function () {
+        var id = b.closest('.camrow').getAttribute('data-id');
+        b.disabled = true;
+        try {
+          await fetch('/cctv/restart?id=' + encodeURIComponent(id), { method: 'POST', cache: 'no-store' });
+        } catch (e) {}
+        addedSig = ''; wallIds = '';
+        pollCctv();
       });
     });
     Array.prototype.forEach.call(cctvAdded.querySelectorAll('.cedit'), function (b) {
@@ -970,8 +1066,9 @@ section h2 span{font-size:11.5px;color:var(--faint);font-weight:600;letter-spaci
     return n;
   }
 
-  function renderWall(cams) {
+  function renderWall(allCams) {
     if (!wallOpen) return;
+    var cams = filterCams(sortCams(allCams || []));
     var ids = cams.map(function (c) { return c.id + '|' + (c.name || '') + '|' + (c.room || ''); }).join(',');
     if (ids !== wallIds) {
       wallIds = ids;
@@ -987,11 +1084,16 @@ section h2 span{font-size:11.5px;color:var(--faint);font-weight:600;letter-spaci
         t.className = 'wtile';
         t.setAttribute('data-id', c.id);
         t.innerHTML = '<img alt=""><div class="wmsg">stream မလာသေးပါ</div>' +
+          '<a class="wsnap" title="snapshot" href="/snapshot?id=' + encodeURIComponent(c.id) +
+          '" download="' + esc(c.id) + '.jpg">📷</a>' +
+          '<span class="wfps"></span>' +
           '<div class="wlab"><i class="wdot"></i><span class="wname"></span>' +
-          (c.room ? '<span class="wroom">' + esc(c.room) + '</span>' : '') + '</div>';
+          (c.room ? '<span class="wroom">' + esc(c.room) + '</span>' : '') +
+          '<span class="wmv">● MOTION</span></div>';
         var img = t.querySelector('img');
         img.src = '/live?id=' + encodeURIComponent(c.id) + '&ts=' + Date.now();
         t.querySelector('.wname').textContent = c.name || c.ip;
+        t.querySelector('.wsnap').addEventListener('click', function (ev) { ev.stopPropagation(); });
         t.addEventListener('click', function () { pickCam(c.id); });
         wall.appendChild(t);
         wallTiles[c.id] = t;
@@ -1000,6 +1102,17 @@ section h2 span{font-size:11.5px;color:var(--faint);font-weight:600;letter-spaci
     cams.forEach(function (c) {
       var t = wallTiles[c.id];
       if (t) t.classList.toggle('off', !c.online);
+    });
+    updateWallLive();
+  }
+
+  function updateWallLive() {
+    Object.keys(wallTiles).forEach(function (id) {
+      var t = wallTiles[id], d = devMap[id];
+      if (!t) return;
+      t.classList.toggle('motion', !!(d && d.motion_recent));
+      var f = t.querySelector('.wfps');
+      if (f) f.textContent = d ? (d.online ? d.fps + ' fps' : 'offline') : '';
     });
   }
 
@@ -1115,6 +1228,9 @@ section h2 span{font-size:11.5px;color:var(--faint);font-weight:600;letter-spaci
       if (!r.ok) throw new Error('HTTP ' + r.status);
       var data = await r.json();
       devices = data.devices || [];
+      devMap = {};
+      devices.forEach(function (d) { devMap[d.id] = d; });
+      if (wallOpen) updateWallLive();
 
       // keep selection valid
       if (selected && !devices.some(function (d) { return d.id === selected; })) {

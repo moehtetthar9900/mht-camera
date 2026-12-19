@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>MHT Camera — OwnCam · ကိုယ်ပိုင် ဖုန်း camera ကို ကိုယ်ပိုင် WiFi ပေါ်က လှမ်းကြည့်</title>
+<title>MHT Camera — WiFi CCTV viewer · WiFi တူတဲ့ CCTV / ဖုန်း camera ကို လှမ်းကြည့်</title>
 <meta name="description" content="Consent-based LAN camera viewer — phone browser ကနေ camera ဖွင့်ပြီး ကိုယ့် PC ဆီ live ပို့။ Motion detection, recording, snapshots. Python stdlib + browser only.">
 <style>
 :root{
@@ -134,17 +134,18 @@ footer a{text-decoration:none;color:#a9c0ff}
 
 <header class="hero">
   <div class="wrap">
-    <span class="eyebrow">School Project · v3</span>
-    <h1>ကိုယ့်ဖုန်း camera ကို<br><em>ကိုယ့် WiFi ပေါ်က</em> လှမ်းကြည့်တဲ့ tool</h1>
+    <span class="eyebrow">WiFi CCTV viewer · v6</span>
+    <h1>WiFi တူတဲ့ CCTV တွေကို<br><em>ကိုယ့် browser ကနေ</em> လှမ်းကြည့်</h1>
     <p class="lead">
-      App မလိုဘူး။ ဖုန်း browser ကနေ camera ဖွင့်ပြီး ကိုယ့် PC ဆီ live ပို့တယ်။
-      Motion detection, auto recording, snapshot — အားလုံး ကိုယ့် local network ထဲမှာပဲ။
+      Mac ပေါ်မှာ server တစ်ခု run → WiFi ပေါ်က IP camera တွေကို ရှာတွေ့ → user/pass ထည့် → live ကြည့်။
+      Camera အားလုံးကို grid (camera wall) နဲ့ တစ်ချိန်တည်း၊ motion detection, auto recording, snapshot —
+      အားလုံး ကိုယ့် local network ထဲမှာပဲ။
     </p>
     <div class="pills">
-      <span class="pill">🐍 Python 3 stdlib only</span>
-      <span class="pill">📵 ဖုန်းမှာ app မသွင်း</span>
-      <span class="pill">🔒 Consent-based</span>
-      <span class="pill">📡 ကိုယ်ပိုင် WiFi အတွင်းသာ</span>
+      <span class="pill">🔍 WiFi scan + RTSP auto-detect</span>
+      <span class="pill">▦ Multi-camera wall</span>
+      <span class="pill">🎞 Motion record</span>
+      <span class="pill">📱 ဖုန်း camera လည်း ရ</span>
     </div>
     <div class="cta">
       <a class="btn primary" href="#start">▶ စတင်နည်း ကြည့်မယ်</a>
@@ -226,27 +227,33 @@ footer a{text-decoration:none;color:#a9c0ff}
   <div class="wrap">
     <div class="kicker">Quick start</div>
     <h2>၃ မိနစ်နဲ့ စလို့ရ</h2>
-    <p class="sub">Python 3 နဲ့ openssl ပဲ လိုတယ်။ macOS / Linux မှာ ပါပြီးသား။</p>
+    <p class="sub">Python 3 + ffmpeg (CCTV stream အတွက်)။ macOS: <span class="mono">brew install ffmpeg</span></p>
 
     <div class="steps" style="margin-bottom:18px">
-      <div class="step"><div class="n"></div><div><h4>PC မှာ server ဖွင့်</h4><p class="mono" style="color:#9dc0ff">python3 owncam_server.py</p><p>Terminal က Phone URL, Viewer URL, Token ကို ပြပါမယ်။</p></div></div>
-      <div class="step"><div class="n"></div><div><h4>PC မှာ viewer ဖွင့်</h4><p class="mono" style="color:#9dc0ff">https://127.0.0.1:8443/viewer</p><p>Certificate warning ဆိုရင် Advanced → Proceed။</p></div></div>
-      <div class="step"><div class="n"></div><div><h4>ဖုန်းမှာ Phone URL ဖွင့်</h4><p>Same WiFi ချိတ်ထားပြီး <b>▶ စတင်ပါ</b> → camera permission <b>Allow</b>။ Live tile ပေါ်လာမယ်။</p></div></div>
+      <div class="step"><div class="n"></div><div><h4>Mac မှာ server ဖွင့်</h4><p class="mono" style="color:#9dc0ff">./start.sh</p><p>Terminal က Viewer URL, admin password ကို ပြပါမယ်။</p></div></div>
+      <div class="step"><div class="n"></div><div><h4>Viewer ဖွင့်ပြီး WiFi စကင်မယ်</h4><p class="mono" style="color:#9dc0ff">https://127.0.0.1:8443/viewer</p><p>Certificate warning ဆိုရင် Advanced → Proceed → login။ <b>📷 WiFi CCTV → WiFi စကင်မယ်</b>။</p></div></div>
+      <div class="step"><div class="n"></div><div><h4>camera ချိတ်ပြီး ကြည့်</h4><p>တွေ့လာတဲ့ camera row မှာ user/pass ထည့် → <b>ချိတ်မယ်</b> → tile ပေါ်လာ။ <b>▦ Camera wall</b> နဲ့ အားလုံးတစ်ချိန်တည်း။</p></div></div>
     </div>
+
+    <p class="sub" style="margin-bottom:18px">
+      <b>ဖုန်း/အိမ်အပြင်ကနေ စမ်းချင်ရင်:</b> <span class="mono">./tunnel.sh</span> ကို run → ထွက်လာတဲ့
+      <span class="mono">https://…trycloudflare.com</span> URL ကို ဖုန်းမှာဖွင့် → login → အားလုံး စမ်းလို့ရ
+      (server က ကိုယ့် Mac ပေါ်မှာ run နေရမယ် — အဲ့ဒါကြောင့် WiFi ပေါ်က camera တွေကို မြင်တယ်)။
+    </p>
 
     <div class="code">
       <div class="bar"><span class="dot"></span><span class="dot"></span><span class="dot"></span><span class="mono">terminal — owncam_server.py</span></div>
-<pre><span class="c">$</span> python3 owncam_server.py
+<pre><span class="c">$</span> ./start.sh
 <span class="g">====================================================================</span>
-  OwnCam v3 — your own phones' cameras, on your own WiFi
+  MHT Camera v6 — WiFi CCTV viewer
 <span class="g">====================================================================</span>
   PC IP        : <span class="y">192.168.2.66</span>
-  Phone URL    : https://192.168.2.66:8443/?t=<span class="y">AbC12</span>
   Viewer (PC)  : https://127.0.0.1:8443/viewer
-  Token        : <span class="y">AbC12</span>
+  Phone URL    : https://192.168.2.66:8443/?t=<span class="y">AbC12</span>
+  Admin pass   : <span class="y">certs/admin.pass</span>
   Recordings   : ./recordings
   Snapshots    : ./snapshots
-  Motion thresh: 0.02</pre>
+  ffmpeg       : <span class="y">/opt/homebrew/bin/ffmpeg</span></pre>
     </div>
   </div>
 </section>
@@ -254,7 +261,7 @@ footer a{text-decoration:none;color:#a9c0ff}
 <footer>
   <div class="wrap">
     <div class="row">
-      <span><b>MHT Camera</b> — OwnCam v3</span>
+      <span><b>MHT Camera</b> — WiFi CCTV viewer v6</span>
       <span>·</span>
       <span>Python 3 stdlib + vanilla JS</span>
       <span>·</span>

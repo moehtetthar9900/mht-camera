@@ -23,7 +23,8 @@ Mac ပေါ်မှာ server run နေတဲ့အချိန်၊ termin
 brew install cloudflared
 
 # ခဏတာ URL တစ်ခု (စမ်းကြည့်ဖို့ — terminal ပိတ်ရင် ပျက်မယ်)
-cloudflared tunnel --url http://127.0.0.1:8443
+# သတိ: server က HTTPS (self-signed) ဖြစ်လို့ https:// + --no-tls-verify ဖြစ်ရမယ်
+cloudflared tunnel --url https://127.0.0.1:8443 --no-tls-verify
 # → https://random-words-1234.trycloudflare.com  လိုမျိုး URL ထွက်လာမယ်
 ```
 
@@ -35,7 +36,7 @@ cloudflared tunnel --url http://127.0.0.1:8443
 cloudflared tunnel login
 cloudflared tunnel create mhtcam
 cloudflared tunnel route dns mhtcam cam.example.com
-cloudflared tunnel run --url http://127.0.0.1:8443 mhtcam
+cloudflared tunnel run --url https://127.0.0.1:8443 --no-tls-verify mhtcam
 ```
 
 နောက်ခံမှာ အမြဲ run ချင်ရင်: `brew services start cloudflared`

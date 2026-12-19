@@ -983,21 +983,31 @@ def mask_url(u):
     return re.sub(r"(rtsp://[^:/@]+):[^@]*@", r"\1:***@", u or "")
 
 
-def rtsp_candidates(ip, user="", pwd="", vendor=""):
-    """Try the paths that real cameras use, most likely first."""
+def rtsp_candidates(ip, user="", pwd="", vendor="", quality="main"):
+    """Try the paths real cameras use, most likely first.
+
+    quality="main" -> 1080p/4MP stream, quality="sub" -> the low-res sub stream
+    (much lighter: 4 cameras in the wall on a laptop is fine on sub).
+    """
     cred = ""
     if user:
         cred = "%s:%s@" % (quote(user, safe=""), quote(pwd or "", safe=""))
     base = "rtsp://%s%s:554" % (cred, ip)
-    common = ["/Streaming/Channels/101",            # Hikvision
-              "/cam/realmonitor?channel=1&subtype=0",  # Dahua
-              "/user=%s&password=%s&channel=1&stream=0.sdp?" % (quote(user or "admin", safe=""),
-                                                                quote(pwd or "", safe="")),  # XMEye
-              "/live/ch0", "/stream1", "/h264", "/1/1", "/live.sdp", "/video1", "/"]
+    xm = "/user=%s&password=%s&channel=1&stream=%d.sdp?" % (
+        quote(user or "admin", safe=""), quote(pwd or "", safe=""),
+        0 if quality != "sub" else 1)                     # XMEye
+    if quality == "sub":
+        common = ["/Streaming/Channels/102",              # Hikvision sub
+                  "/cam/realmonitor?channel=1&subtype=1",  # Dahua sub
+                  xm,
+                  "/live/ch1", "/stream2", "/1/2", "/h264_1", "/video2", "/"]
+    else:
+        common = ["/Streaming/Channels/101",              # Hikvision main
+                  "/cam/realmonitor?channel=1&subtype=0",  # Dahua main
+                  xm,
+                  "/live/ch0", "/stream1", "/h264", "/1/1", "/live.sdp", "/video1", "/"]
     v = (vendor or "").lower()
-    if "hik" in v:
-        order = common
-    elif "dahua" in v:
+    if "dahua" in v:
         order = [common[1]] + [c for c in common if c != common[1]]
     elif "xmeye" in v or "general" in v:
         order = [common[2]] + [c for c in common if c != common[2]]
@@ -1009,7 +1019,8 @@ def rtsp_candidates(ip, user="", pwd="", vendor=""):
 def save_cctv():
     try:
         data = [{"ip": c["ip"], "name": c["name"], "room": c.get("room", ""),
-                 "vendor": c["vendor"], "url": c["url"], "user": c.get("user", "")}
+                 "vendor": c["vendor"], "url": c["url"], "user": c.get("user", ""),
+                 "quality": c.get("quality", "main")}
                 for c in CCTV.values()]
         tmp = CCTV_FILE + ".tmp"
         with open(tmp, "w", encoding="utf-8") as f:
@@ -1034,11 +1045,11 @@ def load_cctv(start=True):
             ip, it.get("user", ""), "", it.get("vendor", ""))
         add_cctv(ip, it.get("name") or ip, it.get("vendor", ""), urls,
                  save=False, start=start, user=it.get("user", ""), url=it.get("url") or "",
-                 room=it.get("room", ""))
+                 room=it.get("room", ""), quality=it.get("quality") or "main")
 
 
 def add_cctv(ip, name="", vendor="", urls=None, save=True, start=True,
-             user="", url="", room=""):
+             user="", url="", room="", quality="main"):
     did = cctv_id(ip)
     urls = [u for u in (urls or []) if u]
     with LOCK:
@@ -1056,10 +1067,12 @@ def add_cctv(ip, name="", vendor="", urls=None, save=True, start=True,
         cname = name or (vendor + " " + ip).strip()
         dev["label"] = cname
         dev["room"] = room or dev.get("room") or ""
+        prev = CCTV.get(did) or {}
         CCTV[did] = {"id": did, "ip": ip, "name": cname,
-                     "room": room or (CCTV.get(did) or {}).get("room", ""),
+                     "room": room or prev.get("room", ""),
                      "vendor": vendor, "url": url or (urls[0] if urls else ""),
-                     "user": user, "urls": urls}
+                     "user": user, "urls": urls,
+                     "quality": "sub" if quality == "sub" else "main"}
     if old:
         old.stop()
     cam = RtspCam(did, urls, ip=ip, vendor=vendor)
@@ -1102,6 +1115,55 @@ def rename_cctv(did, name=None, room=None):
     return c
 
 
+def url_creds(url):
+    """Pull user/pass out of rtsp://user:pass@host/... so we can rebuild URLs."""
+    m = re.match(r"^rtsps?://([^:/@]+):([^@]*)@", url or "")
+    if m:
+        return unquote(m.group(1)), unquote(m.group(2))
+    m = re.match(r"^rtsps?://([^:@/]+)@", url or "")
+    return (unquote(m.group(1)), "") if m else ("", "")
+
+
+def set_quality(did, quality):
+    """Switch one camera between main (HD) and sub (SD) stream and reconnect."""
+    c = CCTV.get(did)
+    if not c:
+        return None
+    q = "sub" if quality == "sub" else "main"
+    user, pwd = url_creds(c.get("url", ""))
+    user = user or c.get("user", "")
+    urls = rtsp_candidates(c["ip"], user, pwd, c.get("vendor", ""), quality=q)
+    add_cctv(c["ip"], c["name"], c.get("vendor", ""), urls, save=True,
+             user=user, url="", room=c.get("room", ""), quality=q)
+    return cctv_list_one(did)
+
+
+def restart_cctv(did):
+    """Reconnect a camera (after it rebooted / changed IP / wifi dropped)."""
+    c = CCTV.get(did)
+    cam = CAMS.get(did)
+    if not c or not cam:
+        return None
+    urls = c.get("urls") or [c.get("url")]
+    cam.stop()
+    fresh = RtspCam(did, urls, ip=c["ip"], vendor=c.get("vendor", ""))
+    with LOCK:
+        CAMS[did] = fresh
+        dev = DEVICES.get(did)
+        if dev is not None:
+            dev["last"] = time.time()
+    fresh.start()
+    log_event("cctv", did, "reconnect")
+    return cctv_list_one(did)
+
+
+def cctv_list_one(did):
+    for row in cctv_list():
+        if row["id"] == did:
+            return row
+    return None
+
+
 def cctv_list():
     out = []
     now = time.time()
@@ -1111,6 +1173,7 @@ def cctv_list():
         out.append({
             "id": did, "ip": c["ip"], "name": c["name"], "vendor": c["vendor"],
             "room": c.get("room", ""),
+            "quality": c.get("quality", "main"),
             "url": mask_url(c["url"]), "user": c.get("user", ""),
             "online": (now - d.get("last", 0)) < DEVICE_STALE_SEC,
             "frames": cam.frames_ok if cam else 0,
@@ -1123,6 +1186,16 @@ def cctv_list():
 # --------------------------------------------------------------------------
 # LAN scan (WiFi -> devices -> cameras), runs in a background thread
 # --------------------------------------------------------------------------
+def is_private_ip(ip):
+    """RFC1918 / link-local / CGNAT (Tailscale 100.x) — the only ranges we sweep."""
+    try:
+        a, b = [int(x) for x in ip.split(".")[:2]]
+    except ValueError:
+        return False
+    return (a == 10 or a == 127 or (a == 192 and b == 168) or (a == 172 and 16 <= b <= 31)
+            or (a == 169 and b == 254) or (a == 100 and 64 <= b <= 127))
+
+
 def start_scan():
     if SCAN["running"]:
         return False
@@ -1140,9 +1213,11 @@ def _scan_thread():
         ip, prefix = lan_scan.iface_ipv4(iface)
         if not ip:
             raise RuntimeError("WiFi interface/IP မတွေ့ပါ — server က WiFi ချိတ်ထားတဲ့ Mac ပေါ်မှာ run ပါ")
-        if ip.startswith(("127.", "10.0.2.", "172.16.", "172.17.")) and os.environ.get("OWN_SUBNET") is None:
-            # still allow docker/VM testing but tell the user what we see
-            pass
+        if not is_private_ip(ip):
+            # VPS / cloud server: its interface is a public IP -> never sweep a provider's /24
+            raise RuntimeError(
+                "server က WiFi/LAN ပေါ်မှာ မရှိပါ (%s = public IP) — public network ကို စကင်မလုပ်ပါ။ "
+                "အိမ် WiFi ချိတ်ထားတဲ့ Mac ပေါ်မှာ server ကို run ပါ (သို့) OWN_SUBNET=192.168.1.0/24 ပေးပါ" % ip)
         prefix = 24
         SCAN["subnet"] = "%s/%d" % (ip, prefix)
         hosts = lan_scan.subnet_hosts(ip, prefix)
@@ -1482,7 +1557,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(403, "forbidden", "text/plain")
             return self._handle_control(path, qs)
 
-        if path in ("/cctv/scan", "/cctv/add", "/cctv/remove", "/cctv/test", "/cctv/rename"):
+        if path in ("/cctv/scan", "/cctv/add", "/cctv/remove", "/cctv/test", "/cctv/rename",
+                    "/cctv/quality", "/cctv/restart"):
             if not self._authorized():
                 return self._send(403, "forbidden", "text/plain")
             return self._handle_cctv(path, qs)
@@ -1662,6 +1738,7 @@ class Handler(BaseHTTPRequestHandler):
             user, pwd = q("user"), q("pass")
             url, sub = q("url"), q("path")
             vendor, name, room = q("vendor"), q("name"), q("room")
+            quality = "sub" if q("quality") == "sub" else "main"
             if url:
                 if not re.match(r"^(rtsps?|https?)://", url, re.I):
                     return self._json({"ok": False, "error": "rtsp:// နဲ့ စရမယ်"}, 400)
@@ -1670,9 +1747,9 @@ class Handler(BaseHTTPRequestHandler):
                 cred = ("%s:%s@" % (quote(user, safe=""), quote(pwd, safe=""))) if user else ""
                 urls = ["rtsp://%s%s:554%s" % (cred, ip, sub if sub.startswith("/") else "/" + sub)]
             else:
-                urls = rtsp_candidates(ip, user, pwd, vendor)
+                urls = rtsp_candidates(ip, user, pwd, vendor, quality=quality)
             did = add_cctv(ip, name or (vendor + " " + ip).strip(), vendor, urls,
-                           user=user, url=url or urls[0], room=room)
+                           user=user, url=url or urls[0], room=room, quality=quality)
             return self._json({"ok": True, "id": did, "trying": len(urls),
                                "url": mask_url(url or urls[0])})
 
@@ -1688,6 +1765,20 @@ class Handler(BaseHTTPRequestHandler):
             c = rename_cctv(did, name, room)
             return self._json({"ok": True, "id": did, "name": c["name"],
                                "room": c.get("room", "")})
+
+        if path == "/cctv/quality":
+            did = q("id")
+            if did not in CCTV:
+                return self._json({"ok": False, "error": "မတွေ့ပါ"}, 404)
+            row = set_quality(did, q("q"))
+            return self._json({"ok": bool(row), "cam": row})
+
+        if path == "/cctv/restart":
+            did = q("id")
+            if did not in CCTV:
+                return self._json({"ok": False, "error": "မတွေ့ပါ"}, 404)
+            row = restart_cctv(did)
+            return self._json({"ok": bool(row), "cam": row})
 
         if path == "/cctv/remove":
             did = q("id")

@@ -1,13 +1,13 @@
-# MHT Camera — WiFi CCTV viewer (v5) · ကိုယ်ပိုင် WiFi ပေါ်က CCTV / ဖုန်း camera ကို လှမ်းကြည့်တဲ့ Tool
+# MHT Camera — WiFi CCTV viewer (v6) · ကိုယ်ပိုင် WiFi ပေါ်က CCTV / ဖုန်း camera ကို လှမ်းကြည့်တဲ့ Tool
 
 > **ဒီ folder = `mht-camera (2)` — MacBook အတွက် ဆက်လုပ်တဲ့ မိတ္တူ။**
 > အရင် လုပ်ခဲ့သမျှ (v1–v3, Firebase, PWA, VPS/Cloudflare setup) ကို `../mht-camera (1)/` မှာ
 > ပြောင်းမထားဘဲ သိမ်းထားတယ်။ ဒီ folder က (1) ကို ပွားထားတာ ဖြစ်လို့ အားလုံး ပါပြီ။
 >
-> **အသစ်ထည့်ထားတာ (v5):** camera နာမည်/အခန်း ပြင်ခြင်း + **▦ Camera wall** (multi-camera grid)
-> + remote access လမ်းညွှန် (`deploy/README-remote.md`) — အောက်မှာ "v5" section ကြည့်ပါ
+> **အသစ်ထည့်ထားတာ (v6):** HD/SD (main/sub stream) ရွေး · ⟳ reconnect · အခန်းအလိုက် filter ·
+> wall မှာ motion/fps/snapshot · `start.sh` · အောက်မှာ "v6" section ကြည့်ပါ
 
-## 🎯 WiFi CCTV Tool — v5 (အခု site ရဲ့ အဓိက လုပ်ငန်းတာဝန်)
+## 🎯 WiFi CCTV Tool — v6 (အခု site ရဲ့ အဓိက လုပ်ငန်းတာဝန်)
 
 အခုကစပြီး ဒီ site က **WiFi တူတဲ့ CCTV (IP camera) တွေကို ကြည့်တဲ့ tool** ဖြစ်ပါတယ်။
 ဖုန်း camera (OwnCam) လမ်းကြောင်းက ဆက်ရှိပေမယ့် ဇာတ်ကောင်က CCTV ပါ။
@@ -16,6 +16,17 @@
 [ Mac (server) ]  ──(1) ping sweep + ARP + port scan──▶  WiFi ပေါ်က device စာရင်း
                   ──(2) RTSP/ONVIF probe──────────────▶  ဘယ်ဟာ camera လဲ
                   ──(3) ffmpeg -i rtsp://… ───────────▶  JPEG frames (RAM)  ──▶ viewer tiles
+```
+
+**အမြန် စတင်ရန် (Mac / Linux)**
+
+```bash
+cd "mht-camera (2)"
+chmod +x start.sh && ./start.sh        # python3 + ffmpeg စစ်ပြီး server စ
+# → https://127.0.0.1:8443/viewer  (browser: Advanced → Proceed → login)
+
+# ဖုန်း/အိမ်အပြင်ကနေ (site ကနေ) စမ်းချင်ရင် — terminal အသစ်မှာ:
+./tunnel.sh                            # → https://…trycloudflare.com URL ထွက်လာ
 ```
 
 **အသုံးပြုနည်း (၃ ဆင့်)**
@@ -97,6 +108,18 @@ Phone owner (သင်ကိုယ်တိုင်) က "▶ စတင်ပ�
 
 Server ဘက်က ပြင်ထားတာ: `/live` မှာ `X-Accel-Buffering: no` header ထည့် (nginx buffer မလုပ်အောင်)၊
 Cloudflare header (`CF-Connecting-IP`) ကို `_client_ip()` က ဖတ်ပြီးသား၊ `--public-ip` / `--public-port` ကလည်း ရှိပြီးသား။
+
+### v6 — HD/SD · reconnect · room filter · wall live info
+
+| အသစ် | အသေးစိတ် |
+|---|---|
+| **HD / SD (main / sub stream)** | camera row က `HD` ခလုတ် → `SD` ကို နှိပ်ရင် sub stream (`/Streaming/Channels/102`, `subtype=1`, XMEye `stream=1` …) ကို ပြောင်းပြီး ပြန်ချိတ်။ ဖုန်း/လက်ပ်တော့ပ်မှာ camera ၄–၆ လုံး wall ကြည့်ရင် SD က CPU/bandwidth ကို သိသိသာသာ သက်သာစေတယ်။ `cctv.json` မှာ `quality` သိမ်း |
+| **⟳ reconnect** | camera reboot/wifi ပြတ်ပြီးနောက် ပြန်မလာရင် row က ⟳ → worker အသစ်ချက်ချင်း ပြန်စ (`POST /cctv/restart`) |
+| **အခန်းအလိုက် filter** | camera ၂ ခုအထက် အခန်းခွဲထားရင် `#roomChips` chips ပေါ်လာ (အားလုံး / ရှေ့ခန်း / Back …) — list နဲ့ wall နှစ်ခုလုံး စစ်ထုတ် |
+| **wall live info** | tile တစ်ခုချင်း fps (သို့) `offline`, motion ဆိုရင် လိမ္မော်ရောင် ဘောင် + `● MOTION`, hover ရင် 📷 snapshot |
+| **room အလိုက် အစီအစဉ်** | list နဲ့ wall ကို room → name အလိုက် sort (အခန်းမရှိတာ နောက်ဆုံး) |
+| **endpoint အသစ်** | `POST /cctv/quality?id=&q=main|sub`, `POST /cctv/restart?id=` (login လို) |
+| **`start.sh`** | python3/ffmpeg ရှိမရှိစစ်ပြီး run — `./start.sh --port 9443` စသဖြင့် option ပေးလို့ရ |
 
 ### Google Sign-In (Firebase) — admin allowlist
 
@@ -263,6 +286,8 @@ IP              MAC               VENDOR           KIND          DETAIL
 
 | File | အလုပ်လုပ်ပုံ |
 |---|---|
+| `start.sh` | တစ်ခလုတ် စတင်ရန် — python3/ffmpeg စစ်ပြီး server run |
+| `tunnel.sh` | server ကို internet ပေါ် ခဏတင်ဖွင့် (cloudflared quick tunnel) → ဖုန်းကနေ စမ်းရန် |
 | `lan_scan.py` | MacBook/Linux ကနေ WiFi ပေါ်က device + IP camera ရှာတဲ့ script (stdlib only) |
 | `cctv.json` | ချိတ်ထားတဲ့ RTSP camera စာရင်း — name / room / url (runtime — git မတင်၊ 0600) |
 | `deploy/README-remote.md` | အိမ်အပြင်က ကြည့်ရန် လမ်းညွှန် — Cloudflare Tunnel / VPS+SSH+Caddy / Tailscale + လုံခြုံရေး checklist |
@@ -351,7 +376,13 @@ Browser မှာ `https://127.0.0.1:8443/viewer` ဖွင့်ပါ → cert
 | Certificate warning | Self-signed မို့ ပုံမှန်ပါ — Advanced → Proceed / Visit this website |
 | Viewer မှာ tile မပေါ် | ဖုန်းမှာ ▶ စတင်ပါ နှိပ်ပြီးလား၊ status က "ပို့နေသည်" ဖြစ်နေလား စစ်ပါ။ PC viewer page ကို refresh လုပ်ပါ |
 | WiFi/hotspot ပြောင်းပြီး မရ | Server ကို Ctrl+C ပြီး ပြန် run ပါ → IP/cert/URL အသစ် ထုတ်ပေးပါမယ် |
-| နှေးတယ် / data များတယ် | Quality ကို 320×240၊ FPS 2 သို့ 3 ပြောင်းပါ |
+| နှေးတယ် / data များတယ် | ဖုန်း camera ဆိုရင် Quality ကို 320×240၊ FPS 2 သို့ 3 ပြောင်းပါ · CCTV ဆိုရင် row က **SD** ခလုတ်နှိပ်ပါ (sub stream) |
+| `ffmpeg မရှိပါ` | `brew install ffmpeg` (macOS) / `sudo apt install ffmpeg` (Linux) → server ကို ပြန် run |
+| camera row က `stream မရပါ` | ① IP မှန်လား (`ping 192.168.1.64`) ② user/pass မှန်လား (Hikvision/Dahua က default `admin` + device password) ③ HTTP port မဟုတ်ဘဲ RTSP port 554 ဖွင့်ထားလား ④ camera ရဲ့ RTSP ကို enable လုပ်ထားလား (Hikvision: Network → Advanced → Integration Protocol) ⑤ **⟳** နှိပ်ပြီး ပြန်စမ်း |
+| `server က WiFi/LAN ပေါ်မှာ မရှိပါ` | VPS/cloud server ပေါ်မှာ run နေလို့ — အဲ့ဒါက public IP ဖြစ်လို့ scan မလုပ်အောင် ကာထားတယ်။ အိမ် WiFi ချိတ်ထားတဲ့ Mac ပေါ်မှာ run ပါ (VPS ကနေ စမ်းချင်ရင် `deploy/README-remote.md` နည်းလမ်း ၂/၃) |
+| camera တွေ့ပေမယ့် ချိတ်မရ | port scan က 554 မမြင်ရင် (router/AP isolation) — Mac နဲ့ camera တူညီတဲ့ WiFi/SSID ပေါ်မှာ ရှိမရှိ စစ်ပါ။ Guest WiFi မှာ client isolation ဖွင့်ထားတတ်တယ် |
+| wall မှာ tile တစ်ခုချင်း နှေးတယ် | ကော်လံ ၂ ကိုပြောင်း + ချိတ်ထားတဲ့ camera တွေကို **SD** ပြောင်း · Mac ရဲ့ CPU က ffmpeg ၁ ခုစီ ၁ core ယူတယ် |
+| camera IP ပြောင်းသွားပြီး ချိတ်မရ | WiFi စကင်မယ် ပြန်နှိပ် → IP အသစ်နဲ့ row ပေါ်လာ → ချိတ် → row အဟောင်းကို ✕ ဖျက် (နာမည်/အခန်း ပြန်ပေးပါ) |
 
 ---
 

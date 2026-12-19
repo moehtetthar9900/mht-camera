@@ -13,7 +13,11 @@ cam.example.com {
 	encode zstd gzip
 
 	# MJPEG (/live) ကို buffer မလုပ်ရ — မဟုတ်ရင် ပုံ ၅ စက္ကန့်နောက်ကျမယ်
-	reverse_proxy 127.0.0.1:8443 {
+	# owncam_server.py က HTTPS (self-signed) ပဲ ဖွင့်တယ် → upstream ကို https + skip verify
+	reverse_proxy https://127.0.0.1:8443 {
+		transport http {
+			tls_insecure_skip_verify
+		}
 		flush_interval -1
 		header_up X-Forwarded-For {remote_host}
 		header_up X-Forwarded-Proto https
