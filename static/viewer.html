@@ -459,7 +459,17 @@ if ('serviceWorker' in navigator) {
     deferred.userChoice.then(function () { deferred = null; btn.hidden = true; });
   });
   window.addEventListener('appinstalled', function () { btn.hidden = true; });
-  if (window.matchMedia('(display-mode: standalone)').matches) btn.hidden = true;
+  var standalone = window.matchMedia('(display-mode: standalone)').matches ||
+                   window.navigator.standalone === true;
+  if (standalone) { btn.hidden = true; return; }
+  var isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent);
+  if (isIOS && !deferred) {
+    // iOS Safari has no install prompt — show the manual steps instead.
+    btn.hidden = false;
+    btn.addEventListener('click', function () {
+      alert('Safari ရဲ့ အောက်ခြေ Share (⬆) ခလုတ်ကို နှိပ်ပြီး "Add to Home Screen" ကို ရွေးပါ။');
+    });
+  }
 })();
 </script>
 </body>

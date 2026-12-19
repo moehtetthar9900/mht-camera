@@ -65,7 +65,23 @@ Password login (`/login` form) က fallback အနေနဲ့ ဆက်ရှ�
 1. `https://mhtcamera.callmekoko.cv/login` → password ထည့်
 2. Live tiles, Record, Snapshot, sensitivity slider အားလုံး ဖုန်း screen မှာ အဆင်ပြေအောင် responsive လုပ်ထားတယ်
 
-**နောက်ဆင့် (စီစဉ်ထား):** Firebase Auth + Google Sign-In နဲ့ admin email allowlist — password အစား Google account နဲ့ပဲ ဝင်နိုင်အောင်။
+## 📲 ဖုန်းထဲ Install (PWA)
+
+Site ကို app တစ်ခုလို home screen ပေါ် install လုပ်လို့ရတယ် — manifest + service worker + icons အားလုံး ပါပြီ။
+
+| Platform | လုပ်နည်း |
+|---|---|
+| **Android (Chrome)** | `https://mhtcamera.callmekoko.cv/login` ဖွင့် → ညာဘက် ⋮ menu → **Add to Home screen / Install app** (သို့) viewer toolbar က **📲 Install** ခလုတ် |
+| **iPhone (Safari)** | Share (⬆) → **Add to Home Screen** → Add (Safari မှာ install prompt မရှိလို့ ကိုယ်တိုင်လုပ်ရ) |
+| **Desktop (Chrome/Edge)** | address bar ညာဘက်က install icon |
+
+Install လုပ်ပြီးရင် —
+- standalone window (browser bar မပါ) နဲ့ ပြင်တယ်, `start_url` က `/viewer` (login cookie ရှိရင် တိုက်ရိုက်ဝင်)
+- `theme-color` #080b14, icon က camera mark, app name **MHT Camera**
+- service worker က shell (`/login`, `/viewer`, icons) ကို cache လုပ်ထားလို့ connection အားနည်းချိန် reload လည်း စာမျက်နှာ ပေါ်တယ် — ဒါပေမယ့် `/status` `/live` `/frame` `/snapshots` `/recordings` တွေကို **လုံးဝ မသိမ်း** (stream က တိုက်ရိုက်ဖြစ်ရမယ်)
+- iOS မှာ icon/apple-touch-icon ကို `apple-touch-icon.png` ကနေယူ
+
+**စမ်းပြီးရလဒ်:** `navigator.serviceWorker` registered ✅ · manifest `start_url=/viewer`, `display=standalone` ✅ · Chrome `Page.getInstallabilityErrors` → error မရှိ ✅
 
 ## အသစ်ထည့်ထားတဲ့ Feature များ (v3)
 
