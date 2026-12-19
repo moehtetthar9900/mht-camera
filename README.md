@@ -1,0 +1,170 @@
+# OwnCam — ကိုယ်ပိုင် ဖုန်း camera ကို ကိုယ်ပိုင် WiFi ပေါ်ကနေ လှမ်းကြည့်တဲ့ Tool
+
+ဒီ tool က **ကိုယ့်ဖုန်းတွေရဲ့ camera ကို ကိုယ့် PC ကနေ live ကြည့်ဖို့** အတွက် ဖြစ်ပါတယ်။
+ဖုန်းမှာ app သွင်းစရာ မလိုဘဲ **ဖုန်း browser ကနေတင်** camera ဖွင့်ပြီး ကိုယ့် PC ဆီ ပို့ပါတယ်။
+Phone owner (သင်ကိုယ်တိုင်) က "▶ စတင်ပါ" နှိပ်ပြီး browser permission ခွင့်ပြုမှသာ camera ပွင့်တာမို့
+သူများရဲ့ device ကို ခွင့်မပြုဘဲ ဝင်ကြည့်တာ လုံးဝ မဖြစ်နိုင်ပါဘူး။
+
+```
+[ ဖုန်း browser ]  --HTTPS (JPEG frames, token)-->  [ owncam_server.py (PC) ]  <-- viewer (127.0.0.1 only)
+  phone.html                                          RAM only, disk မသိမ်း          viewer.html
+```
+
+## အသစ်ထည့်ထားတဲ့ Feature များ (v2)
+
+| Feature | အလုပ်လုပ်ပုံ |
+|---|---|
+| **🎯 Motion detection** | ဖုန်း browser ပေါ်မှာတင် (64×48 grayscale frame-diff) တွက်ပြီး ရလဒ် `motion` score (0..1) ကို frame နဲ့အတူ ပို့တယ်။ ဖုန်း UI မှာ Motion bar မြင်ရတယ် |
+| **⚠️ Motion alert (viewer)** | Motion ဖြစ်ရင် tile က လိမ္မော်ရောင်ဘောင်တက်ပြီး `● MOTION` badge လင်းတယ်။ Header က **🔔 Sound** ဖွင့်ထားရင် beep မြည်တယ်။ Motion အကြိမ်ရေကိုလည်း ရေတွက်တယ် |
+| **⏺ Recording (manual)** | Tile ပေါ်က **● Record** နှိပ်ရင် ဖုန်းရဲ့ frames တွေကို PC ရဲ့ `recordings/` folder ထဲမှာ **Motion-JPEG `.avi`** ဖိုင်အဖြစ် သိမ်းတယ်။ **■ Stop recording** နှိပ်ရင် ရပ်တယ် |
+| **🤖 Auto record on motion** | Tile ပေါ်က **auto on motion** ကို အမှန်ခြစ်ထားရင် motion စဖြစ်တာနဲ့ အလိုအလျောက် recording စပြီး၊ ၆ စက္ကန့်လောက် တိတ်ဆိတ်သွားရင် အလိုအလျောက် ရပ်တယ် |
+| **🎞 Recordings list** | Viewer အောက်ပိုင်းမှာ recording ဖိုင်တွေ (name, size, time) စာရင်းနဲ့ **⬇ Download** link ပြတယ် |
+| **🔆 Torch / 🔍 Zoom** | ဖုန်း browser/camera က ထောက်ပံ့ရင် ဖုန်း page မှာ Torch toggle နဲ့ Zoom slider ပေါ်လာတယ် (Android Chrome မှာ အလုပ်လုပ်တယ်၊ iPhone မှာ မရနိုင်တတ်ပါ) |
+
+> Recording ဖိုင်တွေက **သင် ● Record နှိပ်ထားချိန် (သို့) auto-record ဖွင့်ထားချိန်မှာပဲ** `recordings/` ထဲ ရေးပါတယ်။
+> Live frames တွေက ပြီးခါနည်းနည်း RAM ထဲပဲ ရှိပြီး server ရပ်ရင် ပျောက်တယ်။
+> `.avi` ဖိုင်တွေကို **VLC** နဲ့ ဖွင့်ကြည့်လို့ရတယ် (browser ထဲမှာ တိုက်ရိုက်မဟုတ်ဘဲ download ဆွဲပြီးမှ ဖွင့်ပါ)။
+
+### v2 endpoint များ (အားလုံး localhost only)
+| Method | Path | အလုပ်လုပ်ပုံ |
+|---|---|---|
+| POST | `/record?id=Phone-1&action=start\|stop` | Manual recording စ/ရပ် |
+| POST | `/autorecord?id=Phone-1&enabled=1\|0` | Motion-triggered auto-record ဖွင့်/ပိတ် |
+| GET | `/recordings/<name>.avi` | Recording ဖိုင် download |
+| GET | `/status` | Devices + motion + recording state + recordings list |
+
+## Files
+
+| File | အလုပ်လုပ်ပုံ |
+|---|---|
+| `owncam_server.py` | PC ပေါ်မှာ run တဲ့ HTTPS server — ဖုန်း page နဲ့ viewer page ကို serve၊ frame တွေလက်ခံပြီး MJPEG stream ပြန်ပို့ |
+| `static/phone.html` | ဖုန်း browser မှာဖွင့်တဲ့ page — camera ဖွင့်/ရပ်၊ ရှေ့/နောက်ကင်မရာ၊ အရည်အသွေး၊ fps ရွေးလို့ရ |
+| `static/viewer.html` | PC မှာဖွင့်တဲ့ viewer — live tile, motion alert/sound, ● Record, auto on motion, snapshot, fullscreen, recordings list |
+| `recordings/` | Record လုပ်ထားတဲ့ Motion-JPEG `.avi` ဖိုင်တွေ (server run တဲ့အခါ အလိုအလျောက် ဖန်တီး) |
+| `certs/` | အလိုအလျောက် ထုတ်ပေးတဲ့ self-signed HTTPS certificate (IP ပြောင်းရင် အလိုအလျောက် အသစ်ထုတ်) |
+
+Python 3 standard library + `openssl` (macOS/Linux မှာ ပါပြီးသား) ပဲ လိုပါတယ်။
+
+---
+
+## အသုံးပြုနည်း (ကိုယ်ပိုင် WiFi)
+
+**1) PC မှာ server ဖွင့်ပါ**
+```bash
+cd mht-camera
+python3 owncam_server.py
+```
+Terminal မှာ ဒီလို ပြပါမယ်:
+```
+  PC IP        : 192.168.2.66
+  Phone URL    : https://192.168.2.66:8443/?t=AbC12
+  Viewer (PC)  : https://127.0.0.1:8443/viewer
+  Token        : AbC12
+```
+(ပထမဆုံးအကြိမ် macOS firewall က "incoming connections" ခွင့်ပြုမလားမေးရင် **Allow** ပေးပါ)
+
+**2) PC မှာ viewer ဖွင့်ပါ**
+Browser မှာ `https://127.0.0.1:8443/viewer` ဖွင့်ပါ → certificate warning ဆိုရင် **Advanced → Proceed** နှိပ်ပါ။
+
+**3) ဖုန်းမှာ ဖွင့်ပါ**
+- ဖုန်းကို **အဲ့ဒီ WiFi နဲ့ပဲ** ချိတ်ထားပါ (PC နဲ့ same network)
+- ဖုန်း browser (Chrome / Safari) မှာ **Phone URL** ကို ရိုက်ထည့်ပါ
+- Certificate warning ဆိုရင် **Advanced → Proceed / Visit this website** နှိပ်ပါ (ကိုယ့် PC ကိုယ်တိုင် ထုတ်ထားတဲ့ cert မို့ စိတ်ချပါ)
+- **▶ စတင်ပါ** နှိပ်ပါ → browser က camera permission တောင်းပါမယ် → **Allow**
+- အခုတော့ PC viewer မှာ live tile ပေါ်လာပါပြီ
+
+**ရပ်ရန်:** ဖုန်းပေါ်က **■ ရပ်ပါ** (သို့) page ပိတ်လိုက်ပါ → ချက်ချင်း ရပ်သွားပါတယ်။ Server ရပ်ရန် PC terminal မှာ `Ctrl+C`။
+
+---
+
+## ကျောင်း project အတွက် — ဖုန်း hotspot နဲ့ စမ်းနည်း
+
+1. ဖုန်း (A) မှာ **Personal Hotspot** ဖွင့်ပါ (password ထည့်ပါ)
+2. PC ကို ဖုန်း (A) ရဲ့ hotspot နဲ့ ချိတ်ပါ
+3. PC မှာ `python3 owncam_server.py` ကို **ပြန် run** ပါ (IP အသစ်၊ cert အသစ်၊ URL အသစ် ထုတ်ပေးပါမယ်)
+4. ဖုန်း (A) ရဲ့ browser မှာ ပြထားတဲ့ Phone URL ကို ဖွင့်ပါ → ▶ စတင်ပါ
+5. PC viewer မှာ ဖုန်း (A) ရဲ့ camera ကို live တွေ့ရပါမယ်
+6. ဖုန်း (B) ရှိရင် — ဖုန်း (B) ကိုလည်း hotspot ချိတ်ပြီး URL ကို ဖွင့်၊ နာမည် `Phone-2` ပေးလိုက်ရင် tile နှစ်ခု တစ်ပြိုင်နက် မြင်ရပါမယ်
+
+> hotspot မှာ phone → PC ချိတ်ဆက်မှု အဆင်မပြေရင် (carrier တချို့က client-to-client ပိတ်ထားတတ်တယ်) — ကိုယ့်အိမ် WiFi router နဲ့ပဲ စမ်းပါ။
+
+---
+
+## ဘယ်လိုအချက်တွေကြောင့် ဒါက "တရားဝင် / လုံခြုံ" ဖြစ်သလဲ (presentation မှာပြောဖို့)
+
+| လုပ်ထားတာ | ရှင်းလင်းချက် |
+|---|---|
+| **Consent-based** | ဖုန်းရဲ့ camera ကို ဖုန်း browser ကနေပဲ ဖွင့်တယ်။ "စတင်ပါ" နှိပ်ခြင်း + browser permission ခွင့်ပြုခြင်း နှစ်ဆင့် မရှိဘဲ ဘာမှ မဖြစ်ဘူး |
+| **App မသွင်း** | ဖုန်းမှာ APK/app မထည့်ရ — ဖုန်းကိုယ်ပိုင် browser ပဲ သုံးတယ်။ ဝှက်ထားတဲ့ background service မရှိ |
+| **Viewer ကို localhost ကနေပဲ** | `/viewer`, `/status`, `/live`, `/snapshot` တွေက `127.0.0.1` ကနေမှ ရတယ်။ WiFi ပေါ်က တခြားသူက viewer ကို ဝင်မကြည့်နိုင်ဘူး |
+| **Token** | Frame ပို့ဖို့ server run တိုင်း ကျပန်း token တစ်ခု လိုတယ်။ Token မပါရင် `403` |
+| **RAM only (live) + on-demand recording** | Live ပုံတွေကို disk မသိမ်းဘူး။ Snapshot ဆွဲမှ၊ ● Record နှိပ်မှ (သို့ auto-record ဖွင့်ထားမှ) ပဲ `recordings/` ထဲ ရေးတယ်။ Server ရပ်လိုက်ရင် live frames အကုန်ပျောက်တယ် |
+| **ရပ်လို့ရ** | ဖုန်းပေါ်က ■ ရပ်ပါ / page ပိတ် / screen lock → camera ချက်ချင်းပိတ် |
+| **HTTPS** | ဖုန်း browser က camera ကို HTTPS/localhost မှာပဲ ခွင့်ပြုတဲ့အတွက် self-signed cert ကို အလိုအလျောက် ထုတ်ပေးတယ် |
+| **စက်တွင်းသာ** | Server က WiFi/LAN ပေါ် bind လုပ်ပေမဲ့ ဖုန်း→PC frame upload နဲ့ PC→ဖုန်း page serve အတွက်ပဲ |
+
+**Threat model (project မှာရေးဖို့):**
+- Password ရှိတဲ့ WiFi = same L2 broadcast domain → အဲ့ဒါကြောင့် ကိုယ့် device တွေကို **segmentation (VLAN/guest)** နဲ့ ခွဲထားသင့်တယ်
+- ဒီ tool က ကိုယ့် device တွေကိုပဲ ကိုယ်က ကြည့်တဲ့ legitimate use case ကို ပြသပြီး — တစ်ခြားသူ camera ကို ခွင့်မပြုဘဲ ဝင်ကြည့်တာနဲ့ ဘာကွာသလဲဆိုတာ **consent layer** နဲ့ သရုပ်ပြတယ်
+- ကာကွယ်ရေး: WPA2/WPA3၊ WPS/UPnP ပိတ်၊ camera/IoT ကို VLAN ခွဲ၊ default password မထား၊ firmware update၊ RTSP/ONVIF မလိုရင်ပိတ်
+
+---
+
+## Troubleshooting
+
+| ပြဿနာ | ဖြေရှင်းနည်း |
+|---|---|
+| ဖုန်းက URL မပွင့် | PC နဲ့ ဖုန်း same WiFi ဟုတ်လား စစ်ပါ။ PC IP က `192.168.2.66` လား `ifconfig`/System Settings → Network မှာ စစ်ပါ။ macOS firewall Allow ပေးထားလား စစ်ပါ |
+| `Camera ဖွင့်မရပါ: Permission denied` | Browser ရဲ့ site settings မှာ Camera permission ကို Allow ပေးပါ၊ page ကို reload လုပ်ပါ |
+| `navigator.mediaDevices` မရှိ | Page ကို `https://` နဲ့ ဖွင့်ထားရမယ် (`http://` မရ)။ ဖုန်း browser ဟောင်းရင် Chrome/Safari အသစ်သုံးပါ |
+| Certificate warning | Self-signed မို့ ပုံမှန်ပါ — Advanced → Proceed / Visit this website |
+| Viewer မှာ tile မပေါ် | ဖုန်းမှာ ▶ စတင်ပါ နှိပ်ပြီးလား၊ status က "ပို့နေသည်" ဖြစ်နေလား စစ်ပါ။ PC viewer page ကို refresh လုပ်ပါ |
+| WiFi/hotspot ပြောင်းပြီး မရ | Server ကို Ctrl+C ပြီး ပြန် run ပါ → IP/cert/URL အသစ် ထုတ်ပေးပါမယ် |
+| နှေးတယ် / data များတယ် | Quality ကို 320×240၊ FPS 2 သို့ 3 ပြောင်းပါ |
+
+---
+
+## Options
+
+```bash
+python3 owncam_server.py --port 8443              # port ပြောင်း
+python3 owncam_server.py --token mysecret         # token ကို ကိုယ်တိုင်သတ်မှတ်
+python3 owncam_server.py --motion-threshold 0.03  # motion အာရုံခံနိုင်စွမ်း (default 0.02; နည်းရင် ပိုထိခိုက်လွယ်)
+```
+
+## Motion / Recording သုံးနည်း (demo အတွက်)
+
+1. ဖုန်း camera ကို စတင်ပါ → viewer မှာ tile ပေါ်လာပါမယ်
+2. ဖုန်းရဲ့ camera ရှေ့မှာ လက်ယမ်းကြည့်ပါ → tile ဘောင်လိမ္မော်တက်လာပြီး `● MOTION` လင်းလာပါမယ် (phone page က Motion bar လည်း ရွေ့လာပါမယ်)
+3. **🔔 Sound** ကိုနှိပ်ထားရင် motion တစ်ခါစဖြစ်တိုင်း beep မြည်ပါမယ်
+4. **● Record** နှိပ်ပြီး ခဏနေရင် **■ Stop recording** နှိပ်ပါ → အောက်က Recordings list မှာ ဖိုင်ပေါ်လာပါမယ် → **⬇ Download** ဆွဲပြီး VLC နဲ့ဖွင့်ကြည့်ပါ
+5. **auto on motion** ကို အမှန်ခြစ်ထားရင် — လက်ယမ်းလိုက်တာနဲ့ recording အလိုအလျောက်စပြီး ၆ စက္ကန့်ငြိမ်သွားရင် ရပ်သွားပါမယ် (recordings list မှာ `-motion.avi` ဆိုတဲ့အမည်နဲ့ ပေါ်လာပါမယ်)
+
+---
+
+## Repo အကြောင်း / တခြား AI နဲ့ ဆက်ပြီး edit လုပ်နည်း
+
+- **Repo:** `mht-camera` — OwnCam v2 (consent-based phone camera viewer)
+- **Entry points**
+  - `owncam_server.py` — backend (Python 3 standard library ပဲ၊ third-party package မလို) — HTTP/HTTPS server, `/frame` upload, MJPEG stream, motion/auto-record logic, `AviWriter` (MJPEG AVI), `Recorder`, `janitor` thread
+  - `static/phone.html` — ဖုန်း browser page (getUserMedia, canvas frame-diff motion, torch/zoom, POST `/frame`)
+  - `static/viewer.html` — PC viewer (localhost only; `/status` poll, MJPEG `<img>`, motion badge/sound, Record buttons, recordings list)
+- **Endpoints**
+  - `POST /frame?id=&t=&w=&h=&motion=` (token required, phone → PC)
+  - `GET /status`, `GET /live?id=`, `GET /snapshot?id=`, `GET /recordings/<name>.avi` (localhost only)
+  - `POST /record?id=&action=start|stop`, `POST /autorecord?id=&enabled=1|0` (localhost only)
+- **Design constraints (ပြောင်းလဲရင် မဖျက်သင့်တဲ့အချက်များ)**
+  1. Camera ကို ဖုန်း browser ကနေပဲ ဖွင့်ရမယ် (consent + permission prompt) — hidden capture မလုပ်ရ
+  2. Viewer/status/record/snapshot endpoints ကို `127.0.0.1` ကနေပဲ ခွင့်ပြုရမယ် (`VIEWER_ALLOWED`)
+  3. `/frame` ကို per-run token နဲ့ ကာကွယ်ရမယ်
+  4. HTTPS လိုရမယ် (ဖုန်း browser က getUserMedia ကို HTTPS/localhost မှာပဲခွင့်ပြု) — cert ကို `certs/` ထဲ အလိုအလျောက်ထုတ်၊ git မတင်ရ
+  5. `certs/`, `recordings/`, `__pycache__/` တွေကို commit မလုပ်ရ (`.gitignore` ထဲထည့်ထား)
+- **တခြား AI (ChatGPT / Claude / Cursor / WorkBuddy …) နဲ့ edit လုပ်နည်း**
+  1. Repo link ကို အဲ့ AI ဆီ ပေးပြီး "ဒီ repo ကို ဖတ်ပြီး … ထပ်ထည့်ပေးပါ" လို့ ခိုင်းပါ
+  2. ဒီ README ထဲမှာ architecture, endpoints, constraints အားလုံးရှိလို့ AI က context ပြည့်ပြည့်စုံစုံ ရပါတယ်
+  3. Edit ပြီးတိုင်း စစ်ရန်:
+     ```bash
+     python3 -m py_compile owncam_server.py
+     # static/*.html ထဲက <script> ကို node --check နဲ့ စစ်နိုင်
+     python3 owncam_server.py --port 8443   # ဖွင့်ပြီး viewer/phone page စမ်း
+     ```

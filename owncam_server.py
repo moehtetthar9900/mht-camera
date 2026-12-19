@@ -1,0 +1,681 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""
+OwnCam — consent-based viewer for YOUR OWN phones' cameras on YOUR OWN WiFi
+==========================================================================
+How it works (and why it is safe):
+
+  * The PC runs this small HTTPS server.
+  * Each of your phones opens a web page served by this PC (no app install).
+  * On the phone you tap "Start" and the BROWSER asks for camera permission.
+    Nothing is captured until you explicitly allow it, and it stops the
+    moment you tap "Stop" or close the page.
+  * The phone page pushes JPEG frames to this PC over your local network.
+  * On the PC you open the viewer (localhost only) and see live tiles.
+
+Features (v2)
+-------------
+  - Multi-phone live view (MJPEG tiles), snapshot, fullscreen
+  - Motion detection computed ON THE PHONE (canvas frame-diff) -> motion badge,
+    sound alert, motion counter
+  - Recording to Motion-JPEG AVI on the PC (manual start/stop per phone,
+    plus "auto record on motion")
+  - Phone-side torch & zoom when the browser/camera supports it
+
+Design choices that keep it legitimate:
+  - Only the phone's own browser can capture its camera (getUserMedia),
+    so the phone owner is always in control and sees the permission prompt.
+  - The viewer / status / snapshot / live / record / recordings endpoints
+    only answer to 127.0.0.1 (the PC itself).
+  - Pushing frames requires a random per-run token printed by this server.
+  - Live frames are kept in RAM only; recordings are written ONLY to the
+    local recordings/ folder on the PC and only while you press Record
+    (or enable auto-record on motion).
+
+Usage:
+    python3 owncam_server.py                # prints phone URL + viewer URL
+    python3 owncam_server.py --port 8443
+    python3 owncam_server.py --token SECRET
+"""
+
+import argparse
+import hmac
+import json
+import os
+import re
+import secrets
+import socket
+import ssl
+import struct
+import subprocess
+import sys
+import threading
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import urlsplit, parse_qs, quote, unquote
+
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+STATIC_DIR = os.path.join(BASE_DIR, "static")
+CERT_DIR = os.path.join(BASE_DIR, "certs")
+RECORD_DIR = os.path.join(BASE_DIR, "recordings")
+
+MAX_FRAME_BYTES = 6 * 1024 * 1024
+DEVICE_STALE_SEC = 30.0
+DEVICE_FORGET_SEC = 600.0
+VIEWER_ALLOWED = {"127.0.0.1", "::1", "::ffff:127.0.0.1"}
+
+MOTION_THRESH = 0.02      # phone sends 0..1 mean abs frame diff
+MOTION_HOLD_SEC = 3.0     # keep "motion" badge lit this long after last motion
+AUTO_STOP_SEC = 6.0       # motion-triggered recording stops after this much quiet
+REC_STALE_SEC = 8.0       # stop recording if phone stops sending frames
+
+LOCK = threading.Lock()
+DEVICES = {}              # id -> state dict
+TOKEN = ""                # set in main()
+
+
+# --------------------------------------------------------------------------
+# Helpers
+# --------------------------------------------------------------------------
+def get_local_ip():
+    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    try:
+        s.connect(("10.255.255.255", 1))
+        return s.getsockname()[0]
+    except OSError:
+        return "127.0.0.1"
+    finally:
+        s.close()
+
+
+def ensure_cert(ips):
+    """Create a self-signed certificate (with IP SANs) using openssl."""
+    os.makedirs(CERT_DIR, exist_ok=True)
+    cert = os.path.join(CERT_DIR, "cert.pem")
+    key = os.path.join(CERT_DIR, "key.pem")
+    meta = os.path.join(CERT_DIR, "ips.txt")
+    want = ",".join(sorted(set(ips)))
+    have_meta = ""
+    if os.path.exists(meta):
+        try:
+            have_meta = open(meta, encoding="utf-8").read().strip()
+        except OSError:
+            have_meta = ""
+    # regenerate if the PC's IP changed (e.g. switched to a phone hotspot)
+    if os.path.exists(cert) and os.path.exists(key) and have_meta == want:
+        return cert, key
+    san = ",".join([f"IP:{ip}" for ip in ips] + ["DNS:localhost"])
+    base = [
+        "openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes",
+        "-keyout", key, "-out", cert, "-days", "825", "-subj", "/CN=owncam.local",
+    ]
+    for extra in (["-addext", f"subjectAltName={san}"], []):
+        try:
+            r = subprocess.run(base + extra, capture_output=True, text=True, timeout=30)
+            if r.returncode == 0:
+                try:
+                    open(meta, "w", encoding="utf-8").write(want)
+                except OSError:
+                    pass
+                return cert, key
+        except (OSError, subprocess.SubprocessError):
+            break
+    raise RuntimeError("openssl is required to create the HTTPS certificate")
+
+
+def clean_id(raw):
+    s = "".join(c for c in (raw or "") if c.isalnum() or c in "-_.")
+    return (s or "phone")[:24]
+
+
+def to_float(raw, default=0.0, lo=0.0, hi=1.0):
+    try:
+        v = float(raw)
+    except (TypeError, ValueError):
+        return default
+    return max(lo, min(hi, v))
+
+
+# --------------------------------------------------------------------------
+# Motion-JPEG AVI writer (pure stdlib)
+# --------------------------------------------------------------------------
+class AviWriter:
+    """Minimal AVI (RIFF) writer with one MJPG video stream."""
+
+    def __init__(self, path, width, height, fps=5):
+        self.path = path
+        self.width, self.height, self.fps = int(width), int(height), max(1, int(fps))
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        self.f = open(path, "wb")
+        self.frames = 0
+        self.max_frame = 0
+        self.idx = []              # (offset_from_movi_fourcc, size)
+        self.closed = False
+        self._write_headers()
+
+    def _write_headers(self):
+        f = self.f
+        self.riff_pos = f.tell()
+        f.write(b"RIFF" + b"\x00\x00\x00\x00" + b"AVI ")
+
+        # ---- hdrl ----
+        hdrl_payload = 4 + (8 + 56) + (8 + 4 + (8 + 56) + (8 + 40))
+        f.write(b"LIST" + struct.pack("<I", hdrl_payload) + b"hdrl")
+
+        # avih (56 bytes)
+        f.write(b"avih" + struct.pack("<I", 56))
+        self.avih_data = f.tell()
+        f.write(struct.pack(
+            "<IIIIIIIIII",
+            int(1_000_000 / self.fps),  # dwMicroSecPerFrame
+            0, 0, 0x10,                 # maxBytesPerSec, padding, flags(HASINDEX)
+            0, 0, 1,                    # totalFrames(patch), initialFrames, streams
+            0,                          # suggestedBufferSize(patch)
+            self.width, self.height,
+        ) + b"\x00" * 16)
+
+        # strl
+        f.write(b"LIST" + struct.pack("<I", 4 + 8 + 56 + 8 + 40) + b"strl")
+        f.write(b"strh" + struct.pack("<I", 56))
+        self.strh_data = f.tell()
+        f.write(b"vids" + b"MJPG")                      # fccType, fccHandler
+        f.write(struct.pack("<I", 0))                   # dwFlags
+        f.write(struct.pack("<HH", 0, 0))               # wPriority, wLanguage
+        f.write(struct.pack("<I", 0))                   # dwInitialFrames
+        f.write(struct.pack("<I", 1))                   # dwScale
+        f.write(struct.pack("<I", self.fps))            # dwRate
+        f.write(struct.pack("<I", 0))                   # dwStart
+        f.write(struct.pack("<I", 0))                   # dwLength (patch)
+        f.write(struct.pack("<I", 0))                   # dwSuggestedBufferSize (patch)
+        f.write(struct.pack("<i", -1))                  # dwQuality
+        f.write(struct.pack("<I", 0))                   # dwSampleSize
+        f.write(struct.pack("<hhhh", 0, 0, self.width, self.height))
+
+        # strf (BITMAPINFOHEADER, 40 bytes)
+        f.write(b"strf" + struct.pack("<I", 40))
+        f.write(struct.pack("<I", 40))
+        f.write(struct.pack("<ii", self.width, self.height))
+        f.write(struct.pack("<HH", 1, 24))
+        f.write(b"MJPG")
+        f.write(struct.pack("<I", self.width * self.height * 3))
+        f.write(struct.pack("<iiii", 0, 0, 0, 0))
+
+        # ---- movi ----
+        self.movi_pos = f.tell()
+        f.write(b"LIST" + b"\x00\x00\x00\x00" + b"movi")
+
+    def add(self, jpeg):
+        if self.closed:
+            return
+        pos = self.f.tell()
+        self.f.write(b"00dc" + struct.pack("<I", len(jpeg)))
+        self.f.write(jpeg)
+        if len(jpeg) & 1:
+            self.f.write(b"\x00")
+        self.idx.append((pos - (self.movi_pos + 8), len(jpeg)))
+        self.frames += 1
+        self.max_frame = max(self.max_frame, len(jpeg))
+
+    def close(self):
+        if self.closed:
+            return
+        f = self.f
+        movi_end = f.tell()
+        movi_size = movi_end - (self.movi_pos + 8)
+
+        f.write(b"idx1" + struct.pack("<I", 16 * len(self.idx)))
+        for off, size in self.idx:
+            f.write(b"00dc" + struct.pack("<III", 0x10, off, size))
+        file_end = f.tell()
+
+        # patch sizes / counters
+        f.seek(self.riff_pos + 4)
+        f.write(struct.pack("<I", file_end - self.riff_pos - 8))
+        f.seek(self.movi_pos + 4)
+        f.write(struct.pack("<I", movi_size))
+        f.seek(self.avih_data + 16)
+        f.write(struct.pack("<I", self.frames))
+        f.seek(self.avih_data + 28)
+        f.write(struct.pack("<I", self.max_frame))
+        f.seek(self.strh_data + 32)
+        f.write(struct.pack("<I", self.frames))
+        f.seek(self.strh_data + 36)
+        f.write(struct.pack("<I", self.max_frame))
+        f.close()
+        self.closed = True
+
+
+class Recorder:
+    """One active recording for one phone."""
+
+    def __init__(self, did, w, h, fps, tag):
+        self.did = did
+        self.tag = tag                      # "manual" | "motion"
+        self.started = time.time()
+        self.last_seq = -1
+        self.name = f"{did}-{time.strftime('%Y%m%d-%H%M%S')}-{tag}.avi"
+        self.avi = AviWriter(
+            os.path.join(RECORD_DIR, self.name),
+            max(16, int(w or 640)), max(16, int(h or 480)),
+            max(1, min(15, int(fps or 5))),
+        )
+
+    def feed(self, jpeg, seq):
+        if seq != self.last_seq:
+            self.last_seq = seq
+            self.avi.add(jpeg)
+
+    def info(self):
+        return {
+            "name": self.name,
+            "tag": self.tag,
+            "frames": self.avi.frames,
+            "seconds": round(time.time() - self.started, 1),
+        }
+
+    def stop(self):
+        frames = self.avi.frames
+        self.avi.close()
+        if frames == 0:
+            try:
+                os.remove(self.avi.path)
+            except OSError:
+                pass
+            return None
+        return {
+            "name": self.name,
+            "tag": self.tag,
+            "frames": frames,
+            "seconds": round(time.time() - self.started, 1),
+        }
+
+
+def list_recordings():
+    out = []
+    if os.path.isdir(RECORD_DIR):
+        for name in os.listdir(RECORD_DIR):
+            if not name.endswith(".avi"):
+                continue
+            p = os.path.join(RECORD_DIR, name)
+            try:
+                st = os.stat(p)
+            except OSError:
+                continue
+            out.append({
+                "name": name,
+                "size": st.st_size,
+                "mtime": int(st.st_mtime),
+                "url": "/recordings/" + quote(name),
+            })
+    out.sort(key=lambda r: -r["mtime"])
+    return out[:100]
+
+
+def new_device(did):
+    return {
+        "id": did, "seq": 0, "frames": 0, "recent": [],
+        "jpeg": None, "last": 0.0, "w": 0, "h": 0, "fps": 0.0,
+        "motion": 0.0, "motion_ts": 0.0, "last_motion": 0.0, "motion_events": 0,
+        "rec": None, "auto_record": False, "last_recording": None,
+    }
+
+
+def sanitize_device(d):
+    now = time.time()
+    recent = d["recent"]
+    fps = d["fps"]
+    if len(recent) >= 2:
+        span = recent[-1] - recent[0]
+        if span > 0:
+            fps = round((len(recent) - 1) / span, 1)
+    rec = d["rec"]
+    return {
+        "id": d["id"],
+        "w": d["w"],
+        "h": d["h"],
+        "frames": d["frames"],
+        "fps": fps,
+        "online": (now - d["last"]) < DEVICE_STALE_SEC,
+        "last_seen_ago": round(now - d["last"], 1),
+        "motion": round(d["motion"], 3),
+        "motion_recent": (now - d["motion_ts"]) < MOTION_HOLD_SEC and (now - d["last"]) < DEVICE_STALE_SEC,
+        "motion_events": d["motion_events"],
+        "auto_record": d["auto_record"],
+        "recording": rec.info() if rec else None,
+        "last_recording": d["last_recording"],
+    }
+
+
+# --------------------------------------------------------------------------
+# Background janitor: stop recordings when the phone goes quiet / offline
+# --------------------------------------------------------------------------
+def janitor():
+    while True:
+        time.sleep(1.0)
+        now = time.time()
+        with LOCK:
+            for d in DEVICES.values():
+                rec = d["rec"]
+                if not rec:
+                    continue
+                stale = (now - d["last"]) > REC_STALE_SEC
+                quiet = rec.tag == "motion" and (now - d["last_motion"]) > AUTO_STOP_SEC
+                if stale or quiet:
+                    d["last_recording"] = rec.stop()
+                    d["rec"] = None
+
+
+# --------------------------------------------------------------------------
+# HTTP handler
+# --------------------------------------------------------------------------
+class Handler(BaseHTTPRequestHandler):
+    server_version = "OwnCam/2.0"
+    protocol_version = "HTTP/1.1"
+
+    def log_message(self, fmt, *args):
+        line = fmt % args
+        if "/frame" in line or "/status" in line:
+            return
+        sys.stderr.write("[http] %s %s\n" % (self.address_string(), line))
+
+    # -- low level ---------------------------------------------------------
+    def _send(self, code, body, ctype, extra=None):
+        if isinstance(body, str):
+            body = body.encode("utf-8")
+        self.send_response(code)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        if extra:
+            for k, v in extra.items():
+                self.send_header(k, v)
+        self.send_header("Connection", "close")
+        self.end_headers()
+        try:
+            self.wfile.write(body)
+        except (BrokenPipeError, ConnectionResetError):
+            pass
+        self.close_connection = True
+
+    def _json(self, obj, code=200):
+        self._send(code, json.dumps(obj, ensure_ascii=False), "application/json; charset=utf-8")
+
+    def _local_only(self):
+        return self.client_address[0] in VIEWER_ALLOWED
+
+    def _serve_static(self, name):
+        path = os.path.join(STATIC_DIR, name)
+        try:
+            with open(path, "rb") as f:
+                data = f.read()
+        except OSError:
+            return self._send(404, "not found", "text/plain")
+        self._send(200, data, "text/html; charset=utf-8")
+
+    # -- GET ---------------------------------------------------------------
+    def do_GET(self):
+        parsed = urlsplit(self.path)
+        path, qs = parsed.path, parse_qs(parsed.query)
+
+        if path in ("/", "/phone", "/phone.html"):
+            return self._serve_static("phone.html")
+
+        if path in ("/viewer", "/viewer.html"):
+            if not self._local_only():
+                return self._send(403, "viewer is localhost-only", "text/plain")
+            return self._serve_static("viewer.html")
+
+        if path == "/status":
+            if not self._local_only():
+                return self._send(403, "forbidden", "text/plain")
+            now = time.time()
+            with LOCK:
+                for did in [k for k, v in DEVICES.items() if now - v["last"] > DEVICE_FORGET_SEC]:
+                    DEVICES.pop(did, None)
+                devices = [sanitize_device(v) for v in DEVICES.values()]
+            return self._json({
+                "devices": devices,
+                "recordings": list_recordings(),
+                "motion_threshold": MOTION_THRESH,
+            })
+
+        if path == "/live":
+            if not self._local_only():
+                return self._send(403, "forbidden", "text/plain")
+            return self._stream_mjpeg(clean_id((qs.get("id") or [""])[0]))
+
+        if path == "/snapshot":
+            if not self._local_only():
+                return self._send(403, "forbidden", "text/plain")
+            did = clean_id((qs.get("id") or [""])[0])
+            with LOCK:
+                d = DEVICES.get(did)
+                jpeg = d["jpeg"] if d else None
+            if not jpeg:
+                return self._send(404, "no frame yet", "text/plain")
+            return self._send(200, jpeg, "image/jpeg", {
+                "Content-Disposition": f'attachment; filename="{did}-snapshot.jpg"'
+            })
+
+        if path.startswith("/recordings/"):
+            if not self._local_only():
+                return self._send(403, "forbidden", "text/plain")
+            name = unquote(path[len("/recordings/"):])
+            if not re.fullmatch(r"[\w.\-]+\.avi", name):
+                return self._send(400, "bad name", "text/plain")
+            fp = os.path.join(RECORD_DIR, name)
+            try:
+                with open(fp, "rb") as f:
+                    data = f.read()
+            except OSError:
+                return self._send(404, "not found", "text/plain")
+            return self._send(200, data, "video/x-msvideo", {
+                "Content-Disposition": f'attachment; filename="{name}"'
+            })
+
+        return self._send(404, "not found", "text/plain")
+
+    # -- POST --------------------------------------------------------------
+    def do_POST(self):
+        parsed = urlsplit(self.path)
+        path, qs = parsed.path, parse_qs(parsed.query)
+
+        if path == "/frame":
+            return self._handle_frame(qs)
+
+        if path in ("/record", "/autorecord"):
+            if not self._local_only():
+                return self._send(403, "forbidden", "text/plain")
+            return self._handle_control(path, qs)
+
+        return self._send(404, "not found", "text/plain")
+
+    def _handle_frame(self, qs):
+        token = (qs.get("t") or [""])[0]
+        if not TOKEN or not hmac.compare_digest(token, TOKEN):
+            return self._send(403, "bad token", "text/plain")
+        try:
+            length = int(self.headers.get("Content-Length", "0"))
+        except ValueError:
+            return self._send(400, "bad length", "text/plain")
+        if length <= 0 or length > MAX_FRAME_BYTES:
+            return self._send(413, "frame too large", "text/plain")
+        body = self.rfile.read(length)
+        if not body.startswith(b"\xff\xd8"):
+            return self._send(400, "body must be JPEG", "text/plain")
+
+        did = clean_id((qs.get("id") or ["phone"])[0])
+        try:
+            w = int((qs.get("w") or ["0"])[0])
+            h = int((qs.get("h") or ["0"])[0])
+        except ValueError:
+            w = h = 0
+        motion = to_float((qs.get("motion") or ["0"])[0])
+        now = time.time()
+
+        with LOCK:
+            d = DEVICES.get(did)
+            if d is None:
+                d = new_device(did)
+                DEVICES[did] = d
+            d["jpeg"] = body
+            d["seq"] += 1
+            d["frames"] += 1
+            d["last"] = now
+            if w and h:
+                d["w"], d["h"] = w, h
+            d["recent"].append(now)
+            d["recent"] = [t for t in d["recent"] if now - t <= 3.0]
+            if len(d["recent"]) >= 2 and d["recent"][-1] > d["recent"][0]:
+                d["fps"] = round((len(d["recent"]) - 1) / (d["recent"][-1] - d["recent"][0]), 1)
+
+            d["motion"] = motion
+            if motion >= MOTION_THRESH:
+                if now - d["motion_ts"] > 1.0:
+                    d["motion_events"] += 1
+                d["motion_ts"] = now
+                d["last_motion"] = now
+
+            rec = d["rec"]
+            if rec is None and d["auto_record"] and motion >= MOTION_THRESH:
+                rec = Recorder(did, d["w"], d["h"], d["fps"], "motion")
+                d["rec"] = rec
+            if rec is not None:
+                rec.feed(body, d["seq"])
+        return self._send(200, '{"ok":true}', "application/json")
+
+    def _handle_control(self, path, qs):
+        did = clean_id((qs.get("id") or [""])[0])
+        with LOCK:
+            d = DEVICES.get(did)
+            if d is None:
+                return self._json({"ok": False, "error": "unknown device"}, 404)
+            if path == "/record":
+                action = (qs.get("action") or [""])[0]
+                if action == "start":
+                    if d["rec"] is None:
+                        d["rec"] = Recorder(did, d["w"], d["h"], d["fps"], "manual")
+                    return self._json({"ok": True, "recording": d["rec"].info()})
+                if action == "stop":
+                    if d["rec"] is not None:
+                        d["last_recording"] = d["rec"].stop()
+                        d["rec"] = None
+                    return self._json({"ok": True, "last_recording": d["last_recording"]})
+                return self._json({"ok": False, "error": "action must be start|stop"}, 400)
+            # /autorecord
+            enabled = (qs.get("enabled") or ["0"])[0] in ("1", "true", "yes")
+            d["auto_record"] = enabled
+            if not enabled and d["rec"] is not None and d["rec"].tag == "motion":
+                d["last_recording"] = d["rec"].stop()
+                d["rec"] = None
+            return self._json({"ok": True, "auto_record": d["auto_record"]})
+
+    # -- MJPEG stream for the viewer --------------------------------------
+    def _stream_mjpeg(self, did):
+        self.send_response(200)
+        self.send_header("Content-Type", "multipart/x-mixed-replace; boundary=frame")
+        self.send_header("Cache-Control", "no-store, no-cache, must-revalidate")
+        self.send_header("Pragma", "no-cache")
+        self.send_header("Connection", "close")
+        self.end_headers()
+        self.close_connection = True
+        last_seq = -1
+        started = time.time()
+        try:
+            while True:
+                with LOCK:
+                    d = DEVICES.get(did)
+                    if d:
+                        jpeg, seq, last = d["jpeg"], d["seq"], d["last"]
+                    else:
+                        jpeg, seq, last = None, -1, 0
+                if jpeg and seq != last_seq:
+                    part = (
+                        b"--frame\r\nContent-Type: image/jpeg\r\n"
+                        + f"Content-Length: {len(jpeg)}\r\n\r\n".encode()
+                        + jpeg + b"\r\n"
+                    )
+                    self.wfile.write(part)
+                    self.wfile.flush()
+                    last_seq = seq
+                    started = time.time()
+                else:
+                    if time.time() - last > DEVICE_FORGET_SEC:
+                        break
+                    if not d and time.time() - started > 20:
+                        break
+                    time.sleep(0.04)
+        except (BrokenPipeError, ConnectionResetError, OSError):
+            pass
+
+
+class Server(ThreadingHTTPServer):
+    daemon_threads = True
+    allow_reuse_address = True
+
+
+# --------------------------------------------------------------------------
+# Main
+# --------------------------------------------------------------------------
+def main():
+    global TOKEN, MOTION_THRESH
+    ap = argparse.ArgumentParser(description="OwnCam — view your own phones' cameras on your own WiFi")
+    ap.add_argument("--port", type=int, default=8443)
+    ap.add_argument("--token", default=None, help="Shared token for phone uploads (default: random)")
+    ap.add_argument("--motion-threshold", type=float, default=MOTION_THRESH,
+                    help="Motion score (0..1) above which a frame counts as motion")
+    args = ap.parse_args()
+
+    MOTION_THRESH = max(0.001, min(0.5, args.motion_threshold))
+    TOKEN = args.token or secrets.token_urlsafe(5).replace("-", "x").replace("_", "y")
+    local_ip = get_local_ip()
+
+    try:
+        cert, key = ensure_cert([local_ip, "127.0.0.1"])
+    except RuntimeError as e:
+        print(f"[!] {e}")
+        sys.exit(1)
+
+    os.makedirs(RECORD_DIR, exist_ok=True)
+    httpd = Server(("0.0.0.0", args.port), Handler)
+    ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    ctx.load_cert_chain(certfile=cert, keyfile=key)
+    httpd.socket = ctx.wrap_socket(httpd.socket, server_side=True)
+    threading.Thread(target=janitor, daemon=True).start()
+
+    phone_url = f"https://{local_ip}:{args.port}/?t={TOKEN}"
+    viewer_url = f"https://127.0.0.1:{args.port}/viewer"
+
+    print("=" * 68)
+    print("  OwnCam v2 — your own phones' cameras, on your own WiFi")
+    print("=" * 68)
+    print(f"  PC IP        : {local_ip}")
+    print(f"  Phone URL    : {phone_url}")
+    print(f"  Viewer (PC)  : {viewer_url}")
+    print(f"  Token        : {TOKEN}")
+    print(f"  Recordings   : {RECORD_DIR}")
+    print(f"  Motion thresh: {MOTION_THRESH}")
+    print("-" * 68)
+    print("  Phone မှာ: WiFi ချိတ် -> browser ဖွင့် -> ပေါ်လာတဲ့ URL ထည့်")
+    print("            -> 'Advanced / Proceed' (self-signed cert) -> ▶ စတင်ပါ")
+    print("            -> camera permission ခွင့်ပြုပါ")
+    print("  PC မှာ   : viewer URL ဖွင့်ပြီး live tiles ကြည့်ပါ")
+    print("  ရပ်ရန်    : Ctrl+C (သို့) ဖုန်းပေါ်က ■ ရပ်ပါ")
+    print("  WiFi/hotspot ပြောင်းရင် server ကို ပြန် restart လုပ်ပါ —")
+    print("  IP အသစ်အတွက် cert နဲ့ URL ကို အလိုအလျောက် ပြန်ထုတ်ပေးပါမယ်")
+    print("=" * 68)
+
+    try:
+        httpd.serve_forever()
+    except KeyboardInterrupt:
+        with LOCK:
+            for d in DEVICES.values():
+                if d["rec"] is not None:
+                    d["rec"].stop()
+                    d["rec"] = None
+        print("\n[+] OwnCam stopped. Live frames were kept in RAM only; recordings are in recordings/.")
+
+
+if __name__ == "__main__":
+    main()

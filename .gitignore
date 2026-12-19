@@ -1,0 +1,7 @@
+# runtime / generated files — do NOT commit
+certs/
+recordings/
+__pycache__/
+*.pyc
+.DS_Store
+*.log

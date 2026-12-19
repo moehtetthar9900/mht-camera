@@ -1,0 +1,284 @@
+<!DOCTYPE html>
+<html lang="my">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>OwnCam — Viewer</title>
+<style>
+:root{--bg:#f2f5fa;--card:#fff;--ink:#172033;--muted:#5b6779;--line:#e1e7f0;--ok:#1f9d5c;--off:#9aa6b8;--accent:#2563eb;--danger:#d23c3c;--warn:#d98a12}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"Noto Sans","Padauk",Arial,sans-serif}
+.top{background:linear-gradient(135deg,#16213e,#0f3460);color:#fff;padding:16px 24px;display:flex;align-items:center;gap:14px;flex-wrap:wrap}
+.top .logo{width:36px;height:36px;border-radius:10px;background:linear-gradient(135deg,#4f8ef7,#7b5cf0);display:flex;align-items:center;justify-content:center;font-weight:800}
+.top h1{font-size:18px;margin:0;font-weight:700}
+.top .sub{color:#c9d6ee;font-size:12.5px}
+.top .spacer{flex:1}
+.top .pill{border:1px solid rgba(255,255,255,.25);background:rgba(255,255,255,.08);color:#fff;font-size:12.5px;padding:7px 13px;border-radius:999px;cursor:pointer}
+.top .pill.on{background:#1f9d5c;border-color:#1f9d5c}
+.top .sum{font-size:13px;color:#dbe5f7;background:rgba(255,255,255,.1);padding:6px 12px;border-radius:999px}
+.wrap{max-width:1200px;margin:0 auto;padding:22px 20px 50px}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(330px,1fr));gap:16px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;overflow:hidden;box-shadow:0 4px 18px rgba(20,35,70,.06);transition:box-shadow .2s,border-color .2s}
+.card.motion{border-color:#e3a23a;box-shadow:0 0 0 3px rgba(217,138,18,.18),0 4px 18px rgba(20,35,70,.06)}
+.card .head{display:flex;align-items:center;gap:8px;padding:10px 14px;border-bottom:1px solid var(--line);flex-wrap:wrap}
+.card .dot{width:9px;height:9px;border-radius:50%;background:var(--off);flex:none}
+.card .name{font-weight:700;font-size:14.5px}
+.card .meta{margin-left:auto;color:var(--muted);font-size:12px;white-space:nowrap}
+.tag{font-size:10.5px;font-weight:800;letter-spacing:.5px;padding:2px 8px;border-radius:999px;color:#fff;display:none}
+.tag.show{display:inline-block}
+.tag.motion{background:var(--warn);animation:pulse 1s ease-in-out infinite}
+.tag.rec{background:var(--danger)}
+@keyframes pulse{0%,100%{opacity:1}50%{opacity:.45}}
+.view{position:relative;background:#0b0f18;aspect-ratio:4/3}
+.view img{width:100%;height:100%;object-fit:contain;display:block}
+.offline-tag{position:absolute;inset:0;display:none;align-items:center;justify-content:center;background:rgba(11,15,24,.55);color:#fff;font-size:13px;letter-spacing:.4px;text-align:center;padding:0 18px}
+.card.offline .offline-tag{display:flex}
+.meter{height:6px;background:#eef1f6;overflow:hidden}
+.meter i{display:block;height:100%;width:0%;background:linear-gradient(90deg,#1f9d5c,#d98a12,#d23c3c);transition:width .15s linear}
+.bar{display:flex;gap:8px;padding:9px 12px 0}
+.bar:last-child{padding-bottom:11px}
+.bar a,.bar button,.bar label{flex:1;text-align:center;text-decoration:none;font-size:13px;font-weight:600;padding:8px 8px;border-radius:9px;border:1px solid var(--line);background:#f7f9fd;color:var(--ink);cursor:pointer;user-select:none}
+.bar a:hover,.bar button:hover{border-color:var(--accent);color:var(--accent)}
+.bar button.recording{background:#fdecec;border-color:#f0b4b4;color:var(--danger)}
+.bar label.auto{display:flex;align-items:center;justify-content:center;gap:6px;font-weight:500;font-size:12px;color:var(--muted)}
+.bar label.auto input{accent-color:var(--warn);width:auto;padding:0;margin:0}
+.empty{background:var(--card);border:1px dashed #c7d2e3;border-radius:14px;padding:34px 24px;text-align:center;color:var(--muted);font-size:14px}
+.empty b{color:var(--ink)}
+.recs{margin-top:28px}
+.recs h2{font-size:16px;margin:0 0 10px;display:flex;align-items:center;gap:8px}
+.recs h2 span{font-size:12px;color:var(--muted);font-weight:500}
+.reclist{background:var(--card);border:1px solid var(--line);border-radius:14px;overflow:hidden}
+.recrow{display:flex;align-items:center;gap:12px;padding:10px 14px;border-bottom:1px solid var(--line);font-size:13px}
+.recrow:last-child{border-bottom:0}
+.recrow .rname{font-weight:600;word-break:break-all}
+.recrow .rinfo{color:var(--muted);font-size:12px;margin-left:auto;white-space:nowrap}
+.recrow a{text-decoration:none;font-weight:700;color:var(--accent);border:1px solid var(--line);border-radius:8px;padding:6px 10px;background:#f7f9fd;white-space:nowrap}
+.recrow a:hover{border-color:var(--accent)}
+.rempty{padding:16px 14px;color:var(--muted);font-size:13px}
+.note{margin-top:20px;color:var(--muted);font-size:12.5px;line-height:1.6}
+</style>
+</head>
+<body>
+<div class="top">
+  <div class="logo">OC</div>
+  <div>
+    <h1>OwnCam Viewer</h1>
+    <div class="sub">ကိုယ်ပိုင် ဖုန်း camera များ — ကိုယ်ပိုင် WiFi အတွင်းသာ</div>
+  </div>
+  <div class="spacer"></div>
+  <button id="sound" class="pill" type="button">🔔 Sound OFF</button>
+  <div class="sum" id="summary">ရှာနေသည်...</div>
+</div>
+<div class="wrap">
+  <div class="grid" id="grid"></div>
+  <div class="empty" id="empty">
+    <b>ဖုန်း camera မချိတ်ရသေးပါ။</b><br>
+    ဖုန်း browser မှာ PC terminal က ပြထားတဲ့ <b>Phone URL</b> ကိုဖွင့်ပြီး <b>▶ စတင်ပါ</b> ကိုနှိပ်ပါ။<br>
+    ချိတ်လာတာနဲ့ ဒီစာမျက်နှာမှာ live tile ပေါ်လာပါမယ်။
+  </div>
+
+  <section class="recs">
+    <h2>🎞 Recordings <span id="recCount"></span></h2>
+    <div class="reclist" id="recList"><div class="rempty">မရိုက်ထားသေးပါ — tile ပေါ်က ● Record ကိုနှိပ်ပါ (သို့) auto on motion ကို အမှန်ခြစ်ပါ</div></div>
+  </section>
+
+  <div class="note">
+    <b>မှတ်ချက်:</b> ဒီ viewer က PC (127.0.0.1) ကနေပဲ ဖွင့်လို့ရပါတယ်။ ဖုန်းတွေက သူတို့ browser ထဲက "စတင်ပါ" ကိုနှိပ်မှ၊
+    permission ခွင့်ပြုမှသာ ပုံပို့ပါတယ်။ ဖုန်းပေါ်က "ရပ်ပါ" နှိပ်လိုက်တာနဲ့ ချက်ချင်းရပ်သွားပါတယ်။
+    Recording ဖိုင်တွေက ဒီ PC ရဲ့ <code>owncam/recordings/</code> folder ထဲမှာပဲ သိမ်းပါတယ် — VLC / QuickTime (AVI) နဲ့ ဖွင့်ကြည့်နိုင်ပါတယ်။
+  </div>
+</div>
+
+<script>
+(function () {
+  var grid = document.getElementById('grid');
+  var empty = document.getElementById('empty');
+  var summary = document.getElementById('summary');
+  var recList = document.getElementById('recList');
+  var recCount = document.getElementById('recCount');
+  var soundBtn = document.getElementById('sound');
+  var cards = new Map();
+  var prevMotion = {};
+  var soundOn = false;
+  var audioCtx = null;
+  var recSig = '';
+
+  // ---------- sound alert ----------
+  soundBtn.addEventListener('click', function () {
+    soundOn = !soundOn;
+    soundBtn.classList.toggle('on', soundOn);
+    soundBtn.textContent = soundOn ? '🔔 Sound ON' : '🔔 Sound OFF';
+    if (soundOn && !audioCtx) {
+      try { audioCtx = new (window.AudioContext || window.webkitAudioContext)(); } catch (e) { audioCtx = null; }
+    }
+    if (soundOn && audioCtx && audioCtx.state === 'suspended') { audioCtx.resume(); }
+  });
+
+  function beep() {
+    if (!soundOn || !audioCtx) return;
+    try {
+      [0, 0.22].forEach(function (delay) {
+        var o = audioCtx.createOscillator();
+        var g = audioCtx.createGain();
+        o.type = 'sine';
+        o.frequency.value = 880;
+        var t = audioCtx.currentTime + delay;
+        g.gain.setValueAtTime(0.0001, t);
+        g.gain.exponentialRampToValueAtTime(0.2, t + 0.02);
+        g.gain.exponentialRampToValueAtTime(0.0001, t + 0.16);
+        o.connect(g); g.connect(audioCtx.destination);
+        o.start(t); o.stop(t + 0.18);
+      });
+    } catch (e) {}
+  }
+
+  // ---------- cards ----------
+  function makeCard(id) {
+    var el = document.createElement('div');
+    el.className = 'card offline';
+    el.innerHTML =
+      '<div class="head"><span class="dot"></span><b class="name"></b>' +
+      '<span class="tag motion">● MOTION</span><span class="tag rec"></span>' +
+      '<span class="meta"></span></div>' +
+      '<div class="view"><img class="feed" alt=""><div class="offline-tag">offline — ဖုန်း page မှာ ▶ စတင်ပါ နှိပ်ပါ</div></div>' +
+      '<div class="meter"><i></i></div>' +
+      '<div class="bar"><button class="rec" type="button">● Record</button>' +
+      '<label class="auto"><input type="checkbox" class="autoChk"> auto on motion</label></div>' +
+      '<div class="bar"><a class="snap" href="#" download>⬇ Snapshot</a><button class="fs" type="button">⛶ Fullscreen</button></div>';
+
+    var img = el.querySelector('.feed');
+    img.src = '/live?id=' + encodeURIComponent(id) + '&ts=' + Date.now();
+
+    var recBtn = el.querySelector('.rec');
+    recBtn.addEventListener('click', async function () {
+      var isRec = recBtn.classList.contains('recording');
+      recBtn.disabled = true;
+      try {
+        await fetch('/record?id=' + encodeURIComponent(id) + '&action=' + (isRec ? 'stop' : 'start'),
+          { method: 'POST', cache: 'no-store' });
+      } catch (e) {}
+      recBtn.disabled = false;
+      poll();
+    });
+
+    var autoChk = el.querySelector('.autoChk');
+    autoChk.addEventListener('change', async function () {
+      try {
+        await fetch('/autorecord?id=' + encodeURIComponent(id) + '&enabled=' + (autoChk.checked ? '1' : '0'),
+          { method: 'POST', cache: 'no-store' });
+      } catch (e) {}
+      poll();
+    });
+
+    el.querySelector('.fs').addEventListener('click', function () {
+      if (img.requestFullscreen) img.requestFullscreen();
+      else if (img.webkitRequestFullscreen) img.webkitRequestFullscreen();
+    });
+
+    var snap = el.querySelector('.snap');
+    snap.href = '/snapshot?id=' + encodeURIComponent(id);
+    snap.addEventListener('click', function () {
+      snap.download = id + '-' + new Date().toISOString().replace(/[:.]/g, '-') + '.jpg';
+    });
+    return el;
+  }
+
+  function updateCard(el, d) {
+    el.querySelector('.name').textContent = d.id;
+    var meta = d.w + '×' + d.h + ' · ' + d.fps + ' fps';
+    meta += d.online ? ' · ' + d.last_seen_ago + 's ago' : ' · offline';
+    el.querySelector('.meta').textContent = meta;
+    el.classList.toggle('offline', !d.online);
+    el.querySelector('.dot').style.background = d.online ? 'var(--ok)' : 'var(--off)';
+
+    // motion
+    el.classList.toggle('motion', !!d.motion_recent);
+    el.querySelector('.tag.motion').classList.toggle('show', !!d.motion_recent);
+    el.querySelector('.meter i').style.width = Math.min(100, Math.round((d.motion || 0) * 500)) + '%';
+
+    // recording
+    var recTag = el.querySelector('.tag.rec');
+    var recBtn = el.querySelector('.rec');
+    if (d.recording) {
+      recTag.classList.add('show');
+      recTag.textContent = '● REC ' + (d.recording.tag === 'motion' ? 'motion ' : '') + d.recording.seconds.toFixed(0) + 's';
+      recBtn.classList.add('recording');
+      recBtn.textContent = '■ Stop recording';
+    } else {
+      recTag.classList.remove('show');
+      recBtn.classList.remove('recording');
+      recBtn.textContent = '● Record';
+    }
+
+    var chk = el.querySelector('.autoChk');
+    if (chk.checked !== !!d.auto_record) chk.checked = !!d.auto_record;
+  }
+
+  // ---------- recordings list ----------
+  function fmtSize(n) {
+    if (n < 1024) return n + ' B';
+    if (n < 1024 * 1024) return (n / 1024).toFixed(1) + ' KB';
+    return (n / 1024 / 1024).toFixed(2) + ' MB';
+  }
+
+  function renderRecordings(list) {
+    var sig = list.map(function (r) { return r.name + ':' + r.size; }).join('|');
+    recCount.textContent = list.length ? '(' + list.length + ')' : '';
+    if (sig === recSig) return;
+    recSig = sig;
+    if (!list.length) {
+      recList.innerHTML = '<div class="rempty">မရိုက်ထားသေးပါ — tile ပေါ်က ● Record ကိုနှိပ်ပါ (သို့) auto on motion ကို အမှန်ခြစ်ပါ</div>';
+      return;
+    }
+    recList.innerHTML = '';
+    list.forEach(function (r) {
+      var row = document.createElement('div');
+      row.className = 'recrow';
+      var nm = document.createElement('span'); nm.className = 'rname'; nm.textContent = r.name;
+      var info = document.createElement('span'); info.className = 'rinfo';
+      info.textContent = fmtSize(r.size) + ' · ' + new Date(r.mtime * 1000).toLocaleTimeString();
+      var a = document.createElement('a'); a.href = r.url; a.textContent = '⬇ Download'; a.download = r.name;
+      row.appendChild(nm); row.appendChild(info); row.appendChild(a);
+      recList.appendChild(row);
+    });
+  }
+
+  // ---------- polling ----------
+  async function poll() {
+    try {
+      var r = await fetch('/status', { cache: 'no-store' });
+      if (!r.ok) throw new Error('HTTP ' + r.status);
+      var data = await r.json();
+      var ids = new Set(data.devices.map(function (d) { return d.id; }));
+
+      cards.forEach(function (el, id) {
+        if (!ids.has(id)) { el.remove(); cards.delete(id); delete prevMotion[id]; }
+      });
+
+      data.devices.forEach(function (d) {
+        var el = cards.get(d.id);
+        if (!el) {
+          el = makeCard(d.id);
+          cards.set(d.id, el);
+          grid.appendChild(el);
+        }
+        updateCard(el, d);
+        if (d.motion_recent && !prevMotion[d.id]) beep();
+        prevMotion[d.id] = !!d.motion_recent;
+      });
+
+      var online = data.devices.filter(function (d) { return d.online; }).length;
+      summary.textContent = online + ' online / ' + data.devices.length + ' device(s)';
+      empty.style.display = data.devices.length ? 'none' : 'block';
+      renderRecordings(data.recordings || []);
+    } catch (err) {
+      summary.textContent = 'server နဲ့ ချိတ်မရပါ';
+    }
+  }
+
+  poll();
+  setInterval(poll, 1200);
+})();
+</script>
+</body>
+</html>
