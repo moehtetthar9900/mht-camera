@@ -13,7 +13,7 @@ How it works (and why it is safe):
   * The phone page pushes JPEG frames to this PC over your local network.
   * On the PC you open the viewer (localhost only) and see live tiles.
 
-Features (v2)
+Features (v3)
 -------------
   - Multi-phone live view (MJPEG tiles), snapshot, fullscreen
   - Motion detection computed ON THE PHONE (canvas frame-diff) -> motion badge,
@@ -21,6 +21,8 @@ Features (v2)
   - Recording to Motion-JPEG AVI on the PC (manual start/stop per phone,
     plus "auto record on motion")
   - Phone-side torch & zoom when the browser/camera supports it
+  - Motion snapshots saved to snapshots/ (throttled), event log, and a
+    runtime-adjustable motion sensitivity + snapshot toggle from the viewer
 
 Design choices that keep it legitimate:
   - Only the phone's own browser can capture its camera (getUserMedia),
@@ -58,6 +60,7 @@ BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 STATIC_DIR = os.path.join(BASE_DIR, "static")
 CERT_DIR = os.path.join(BASE_DIR, "certs")
 RECORD_DIR = os.path.join(BASE_DIR, "recordings")
+SNAP_DIR = os.path.join(BASE_DIR, "snapshots")
 
 MAX_FRAME_BYTES = 6 * 1024 * 1024
 DEVICE_STALE_SEC = 30.0
@@ -68,9 +71,15 @@ MOTION_THRESH = 0.02      # phone sends 0..1 mean abs frame diff
 MOTION_HOLD_SEC = 3.0     # keep "motion" badge lit this long after last motion
 AUTO_STOP_SEC = 6.0       # motion-triggered recording stops after this much quiet
 REC_STALE_SEC = 8.0       # stop recording if phone stops sending frames
+SNAP_COOLDOWN_SEC = 5.0   # min gap between motion snapshots for one device
+SNAP_KEEP = 120           # keep this many motion snapshots on disk
+EVENT_KEEP = 200          # in-memory event log length
+
+CONFIG = {"snap_on_motion": True}
 
 LOCK = threading.Lock()
 DEVICES = {}              # id -> state dict
+EVENTS = []               # newest last: {t, kind, id, note}
 TOKEN = ""                # set in main()
 
 
@@ -254,11 +263,10 @@ class Recorder:
         self.started = time.time()
         self.last_seq = -1
         self.name = f"{did}-{time.strftime('%Y%m%d-%H%M%S')}-{tag}.avi"
-        self.avi = AviWriter(
-            os.path.join(RECORD_DIR, self.name),
-            max(16, int(w or 640)), max(16, int(h or 480)),
-            max(1, min(15, int(fps or 5))),
-        )
+        w = max(16, int(w or 640)) & ~1      # even dimensions keep MJPG decoders happy
+        h = max(16, int(h or 480)) & ~1
+        fps = max(1, min(15, int(round(fps or 5))))
+        self.avi = AviWriter(os.path.join(RECORD_DIR, self.name), w, h, fps)
 
     def feed(self, jpeg, seq):
         if seq != self.last_seq:
@@ -311,12 +319,71 @@ def list_recordings():
     return out[:100]
 
 
+def log_event(kind, did, note=""):
+    """Append to the in-memory event log (caller already holds LOCK)."""
+    EVENTS.append({"t": round(time.time(), 1), "kind": kind, "id": did, "note": str(note)[:80]})
+    if len(EVENTS) > EVENT_KEEP:
+        del EVENTS[: len(EVENTS) - EVENT_KEEP]
+
+
+def list_snapshots():
+    out = []
+    if os.path.isdir(SNAP_DIR):
+        for name in os.listdir(SNAP_DIR):
+            if not name.endswith(".jpg"):
+                continue
+            p = os.path.join(SNAP_DIR, name)
+            try:
+                st = os.stat(p)
+            except OSError:
+                continue
+            out.append({
+                "name": name,
+                "size": st.st_size,
+                "mtime": int(st.st_mtime),
+                "url": "/snapshots/" + quote(name),
+            })
+    out.sort(key=lambda r: -r["mtime"])
+    return out
+
+
+def prune_snapshots():
+    """Keep only the newest SNAP_KEEP files (caller already holds LOCK)."""
+    files = list_snapshots()
+    for r in files[SNAP_KEEP:]:
+        try:
+            os.remove(os.path.join(SNAP_DIR, r["name"]))
+        except OSError:
+            pass
+
+
+def save_motion_snapshot(did, jpeg):
+    """Write one JPEG to snapshots/ and log it (caller already holds LOCK)."""
+    os.makedirs(SNAP_DIR, exist_ok=True)
+    name = f"{did}-{time.strftime('%Y%m%d-%H%M%S')}-motion.jpg"
+    path = os.path.join(SNAP_DIR, name)
+    n = 1
+    while os.path.exists(path):
+        name = f"{did}-{time.strftime('%Y%m%d-%H%M%S')}-motion-{n}.jpg"
+        path = os.path.join(SNAP_DIR, name)
+        n += 1
+    try:
+        with open(path, "wb") as f:
+            f.write(jpeg)
+    except OSError as e:
+        sys.stderr.write(f"[!] snapshot write failed: {e}\n")
+        return None
+    prune_snapshots()
+    return name
+
+
 def new_device(did):
     return {
         "id": did, "seq": 0, "frames": 0, "recent": [],
         "jpeg": None, "last": 0.0, "w": 0, "h": 0, "fps": 0.0,
         "motion": 0.0, "motion_ts": 0.0, "last_motion": 0.0, "motion_events": 0,
         "rec": None, "auto_record": False, "last_recording": None,
+        "last_snap": 0.0, "snapshots": 0,
     }
 
 
@@ -341,6 +408,7 @@ def sanitize_device(d):
         "motion_recent": (now - d["motion_ts"]) < MOTION_HOLD_SEC and (now - d["last"]) < DEVICE_STALE_SEC,
         "motion_events": d["motion_events"],
         "auto_record": d["auto_record"],
+        "snapshots": d["snapshots"],
         "recording": rec.info() if rec else None,
         "last_recording": d["last_recording"],
     }
@@ -363,13 +431,14 @@ def janitor():
                 if stale or quiet:
                     d["last_recording"] = rec.stop()
                     d["rec"] = None
+                    log_event("record", d["id"], "auto stop (" + ("offline" if stale else "quiet") + ")")
 
 
 # --------------------------------------------------------------------------
 # HTTP handler
 # --------------------------------------------------------------------------
 class Handler(BaseHTTPRequestHandler):
-    server_version = "OwnCam/2.0"
+    server_version = "OwnCam/3.0"
     protocol_version = "HTTP/1.1"
 
     def log_message(self, fmt, *args):
@@ -437,6 +506,9 @@ class Handler(BaseHTTPRequestHandler):
             return self._json({
                 "devices": devices,
                 "recordings": list_recordings(),
+                "snapshots": list_snapshots()[:30],
+                "events": EVENTS[-40:],
+                "config": dict(CONFIG),
                 "motion_threshold": MOTION_THRESH,
             })
 
@@ -474,6 +546,22 @@ class Handler(BaseHTTPRequestHandler):
                 "Content-Disposition": f'attachment; filename="{name}"'
             })
 
+        if path.startswith("/snapshots/"):
+            if not self._local_only():
+                return self._send(403, "forbidden", "text/plain")
+            name = unquote(path[len("/snapshots/"):])
+            if not re.fullmatch(r"[\w.\-]+\.jpg", name):
+                return self._send(400, "bad name", "text/plain")
+            fp = os.path.join(SNAP_DIR, name)
+            try:
+                with open(fp, "rb") as f:
+                    data = f.read()
+            except OSError:
+                return self._send(404, "not found", "text/plain")
+            return self._send(200, data, "image/jpeg", {
+                "Content-Disposition": f'attachment; filename="{name}"'
+            })
+
         return self._send(404, "not found", "text/plain")
 
     # -- POST --------------------------------------------------------------
@@ -484,7 +572,7 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/frame":
             return self._handle_frame(qs)
 
-        if path in ("/record", "/autorecord"):
+        if path in ("/record", "/autorecord", "/config"):
             if not self._local_only():
                 return self._send(403, "forbidden", "text/plain")
             return self._handle_control(path, qs)
@@ -534,6 +622,13 @@ class Handler(BaseHTTPRequestHandler):
             if motion >= MOTION_THRESH:
                 if now - d["motion_ts"] > 1.0:
                     d["motion_events"] += 1
+                    log_event("motion", did, f"score {motion:.3f}")
+                    if CONFIG["snap_on_motion"] and (now - d["last_snap"]) >= SNAP_COOLDOWN_SEC:
+                        name = save_motion_snapshot(did, body)
+                        if name:
+                            d["last_snap"] = now
+                            d["snapshots"] += 1
+                            log_event("snapshot", did, name)
                 d["motion_ts"] = now
                 d["last_motion"] = now
 
@@ -541,11 +636,14 @@ class Handler(BaseHTTPRequestHandler):
             if rec is None and d["auto_record"] and motion >= MOTION_THRESH:
                 rec = Recorder(did, d["w"], d["h"], d["fps"], "motion")
                 d["rec"] = rec
+                log_event("record", did, "auto start")
             if rec is not None:
                 rec.feed(body, d["seq"])
         return self._send(200, '{"ok":true}', "application/json")
 
     def _handle_control(self, path, qs):
+        if path == "/config":
+            return self._handle_config(qs)
         did = clean_id((qs.get("id") or [""])[0])
         with LOCK:
             d = DEVICES.get(did)
@@ -556,20 +654,35 @@ class Handler(BaseHTTPRequestHandler):
                 if action == "start":
                     if d["rec"] is None:
                         d["rec"] = Recorder(did, d["w"], d["h"], d["fps"], "manual")
+                        log_event("record", did, "manual start")
                     return self._json({"ok": True, "recording": d["rec"].info()})
                 if action == "stop":
                     if d["rec"] is not None:
                         d["last_recording"] = d["rec"].stop()
                         d["rec"] = None
+                        log_event("record", did, "manual stop")
                     return self._json({"ok": True, "last_recording": d["last_recording"]})
                 return self._json({"ok": False, "error": "action must be start|stop"}, 400)
             # /autorecord
             enabled = (qs.get("enabled") or ["0"])[0] in ("1", "true", "yes")
             d["auto_record"] = enabled
+            log_event("auto", did, "on" if enabled else "off")
             if not enabled and d["rec"] is not None and d["rec"].tag == "motion":
                 d["last_recording"] = d["rec"].stop()
                 d["rec"] = None
             return self._json({"ok": True, "auto_record": d["auto_record"]})
+
+    def _handle_config(self, qs):
+        global MOTION_THRESH
+        if "motion" in qs:
+            MOTION_THRESH = max(0.002, min(0.5, to_float(qs["motion"][0], MOTION_THRESH, 0.002, 0.5)))
+        if "snap" in qs:
+            CONFIG["snap_on_motion"] = qs["snap"][0] in ("1", "true", "yes", "on")
+        return self._json({
+            "ok": True,
+            "motion_threshold": round(MOTION_THRESH, 4),
+            "config": dict(CONFIG),
+        })
 
     # -- MJPEG stream for the viewer --------------------------------------
     def _stream_mjpeg(self, did):
@@ -648,13 +761,14 @@ def main():
     viewer_url = f"https://127.0.0.1:{args.port}/viewer"
 
     print("=" * 68)
-    print("  OwnCam v2 — your own phones' cameras, on your own WiFi")
+    print("  OwnCam v3 — your own phones' cameras, on your own WiFi")
     print("=" * 68)
     print(f"  PC IP        : {local_ip}")
     print(f"  Phone URL    : {phone_url}")
     print(f"  Viewer (PC)  : {viewer_url}")
     print(f"  Token        : {TOKEN}")
     print(f"  Recordings   : {RECORD_DIR}")
+    print(f"  Snapshots    : {SNAP_DIR}")
     print(f"  Motion thresh: {MOTION_THRESH}")
     print("-" * 68)
     print("  Phone မှာ: WiFi ချိတ် -> browser ဖွင့် -> ပေါ်လာတဲ့ URL ထည့်")

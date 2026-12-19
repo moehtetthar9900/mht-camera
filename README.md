@@ -10,6 +10,21 @@ Phone owner (သင်ကိုယ်တိုင်) က "▶ စတင်ပ�
   phone.html                                          RAM only, disk မသိမ်း          viewer.html
 ```
 
+## အသစ်ထည့်ထားတဲ့ Feature များ (v3)
+
+| Feature | အလုပ်လုပ်ပုံ |
+|---|---|
+| **📸 Motion snapshot** | Motion စဖြစ်တာနဲ့ အဲ့ frame ကို `snapshots/` ထဲ JPEG အနေနဲ့ အလိုအလျောက် သိမ်းတယ် (device တစ်ခုကို ၅ စက္ကန့်ခြား၊ နောက်ဆုံး ၁၂၀ ပုံပဲ ထား)။ Viewer ရဲ့ Snapshot grid မှာ မြင်ရတယ် |
+| **🎚 Sensitivity slider** | Viewer ထဲက slider နဲ့ motion threshold ကို run နေတုန်း ချိန်ညှိလို့ရတယ် (restart မလို)။ "Save snapshot on motion" ကိုလည်း on/off လုပ်လို့ရ |
+| **📜 Event log** | motion / snapshot / record / auto-record ဖြစ်ရပ်တွေကို အချိန်နဲ့တကွ မှတ်တမ်းတင်တယ် (နောက်ဆုံး ၂၀၀) |
+| **🛠 Bug fixes** | Recording စတဲ့အချိန် fps/w/h မသေချာရင် 5 fps / 640×480 ကို fallback သုံး၊ dimension ကို even ဖြစ်အောင် ညှိ (MJPG decoder အတွက်) |
+
+### v3 endpoint များ (localhost only)
+| Method | Path | အလုပ်လုပ်ပုံ |
+|---|---|---|
+| POST | `/config?motion=0.02&snap=1\|0` | Motion threshold / snapshot toggle ကို runtime မှာ ပြောင်း |
+| GET | `/snapshots/<name>.jpg` | Motion snapshot download |
+
 ## အသစ်ထည့်ထားတဲ့ Feature များ (v2)
 
 | Feature | အလုပ်လုပ်ပုံ |

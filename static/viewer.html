@@ -56,6 +56,33 @@ body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 -apple-system,
 .recrow a:hover{border-color:var(--accent)}
 .rempty{padding:16px 14px;color:var(--muted);font-size:13px}
 .note{margin-top:20px;color:var(--muted);font-size:12.5px;line-height:1.6}
+.toolbar{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:10px 14px;display:flex;align-items:center;gap:20px;flex-wrap:wrap;margin-bottom:16px;font-size:13px;color:var(--muted)}
+.toolbar label{display:flex;align-items:center;gap:8px;cursor:pointer}
+.toolbar input[type=range]{width:160px;accent-color:var(--warn)}
+.toolbar input[type=checkbox]{accent-color:var(--warn);width:auto}
+.toolbar b{color:var(--ink);font-variant-numeric:tabular-nums;min-width:38px;text-align:right}
+.toolbar .spacer{flex:1}
+.toolbar .tip{font-size:12px;color:var(--off)}
+.snaps{margin-top:28px}
+.snaps h2{font-size:16px;margin:0 0 10px;display:flex;align-items:center;gap:8px}
+.snaps h2 span{font-size:12px;color:var(--muted);font-weight:500}
+.snapgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px}
+.snapcard{display:block;background:var(--card);border:1px solid var(--line);border-radius:10px;overflow:hidden;text-decoration:none;color:var(--ink)}
+.snapcard img{width:100%;aspect-ratio:4/3;object-fit:cover;display:block;background:#0b0f18}
+.snapcard span{display:block;padding:6px 8px;font-size:11px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.snapcard:hover{border-color:var(--accent)}
+.evlog{margin-top:28px}
+.evlog h2{font-size:16px;margin:0 0 10px}
+.evlist{background:var(--card);border:1px solid var(--line);border-radius:14px;overflow:hidden;max-height:260px;overflow-y:auto}
+.evrow{display:flex;gap:10px;align-items:baseline;padding:8px 14px;border-bottom:1px solid var(--line);font-size:12.5px}
+.evrow:last-child{border-bottom:0}
+.evrow .evt{color:var(--muted);font-variant-numeric:tabular-nums;flex:none}
+.evrow .evk{font-weight:700;flex:none;min-width:74px}
+.evrow .evm{color:var(--muted);word-break:break-all}
+.evrow.motion .evk{color:var(--warn)}
+.evrow.record .evk{color:var(--danger)}
+.evrow.snapshot .evk{color:var(--ok)}
+.evrow.auto .evk{color:var(--accent)}
 </style>
 </head>
 <body>
@@ -70,6 +97,16 @@ body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 -apple-system,
   <div class="sum" id="summary">ရှာနေသည်...</div>
 </div>
 <div class="wrap">
+  <div class="toolbar">
+    <label>Motion sensitivity
+      <input type="range" id="sens" min="0.002" max="0.08" step="0.002" value="0.02">
+      <b id="sensVal">20%</b>
+    </label>
+    <label><input type="checkbox" id="snapChk" checked> Save snapshot on motion</label>
+    <span class="spacer"></span>
+    <span class="tip">နည်းလေ ပိုထိခိုက်လွယ်လေ (phone က motion score 0–100%)</span>
+  </div>
+
   <div class="grid" id="grid"></div>
   <div class="empty" id="empty">
     <b>ဖုန်း camera မချိတ်ရသေးပါ။</b><br>
@@ -80,6 +117,16 @@ body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 -apple-system,
   <section class="recs">
     <h2>🎞 Recordings <span id="recCount"></span></h2>
     <div class="reclist" id="recList"><div class="rempty">မရိုက်ထားသေးပါ — tile ပေါ်က ● Record ကိုနှိပ်ပါ (သို့) auto on motion ကို အမှန်ခြစ်ပါ</div></div>
+  </section>
+
+  <section class="snaps">
+    <h2>📸 Motion snapshots <span id="snapCount"></span></h2>
+    <div class="snapgrid" id="snapGrid"></div>
+  </section>
+
+  <section class="evlog">
+    <h2>📜 Event log</h2>
+    <div class="evlist" id="evList"><div class="rempty">မှတ်တမ်း မရှိသေးပါ</div></div>
   </section>
 
   <div class="note">
@@ -102,6 +149,30 @@ body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 -apple-system,
   var soundOn = false;
   var audioCtx = null;
   var recSig = '';
+  var sens = document.getElementById('sens');
+  var sensVal = document.getElementById('sensVal');
+  var snapChk = document.getElementById('snapChk');
+  var snapGrid = document.getElementById('snapGrid');
+  var snapCount = document.getElementById('snapCount');
+  var evList = document.getElementById('evList');
+  var sensInit = false;
+  var snapSig = '';
+  var evSig = '';
+  var sensTimer = null;
+
+  // ---------- config toolbar ----------
+  function postConfig(q) {
+    return fetch('/config?' + q, { method: 'POST', cache: 'no-store' }).catch(function () {});
+  }
+  sens.addEventListener('input', function () {
+    var v = Number(sens.value);
+    sensVal.textContent = Math.round(v * 500) + '%';
+    clearTimeout(sensTimer);
+    sensTimer = setTimeout(function () { postConfig('motion=' + v.toFixed(4)); }, 250);
+  });
+  snapChk.addEventListener('change', function () {
+    postConfig('snap=' + (snapChk.checked ? '1' : '0'));
+  });
 
   // ---------- sound alert ----------
   soundBtn.addEventListener('click', function () {
@@ -243,6 +314,61 @@ body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 -apple-system,
     });
   }
 
+  // ---------- motion snapshots ----------
+  function renderSnapshots(list) {
+    list = list || [];
+    snapCount.textContent = list.length ? '(' + list.length + ')' : '';
+    var sig = list.map(function (r) { return r.name; }).join('|');
+    if (sig === snapSig) return;
+    snapSig = sig;
+    snapGrid.innerHTML = '';
+    if (!list.length) {
+      snapGrid.innerHTML = '<div class="rempty">Motion မဖြစ်သေးပါ (သို့) snapshot ပိတ်ထားပါ</div>';
+      return;
+    }
+    list.forEach(function (r) {
+      var a = document.createElement('a');
+      a.className = 'snapcard';
+      a.href = r.url;
+      a.download = r.name;
+      a.title = r.name + ' — ' + fmtSize(r.size);
+      var img = document.createElement('img');
+      img.loading = 'lazy';
+      img.src = r.url;
+      img.alt = r.name;
+      var cap = document.createElement('span');
+      cap.textContent = new Date(r.mtime * 1000).toLocaleTimeString() + ' · ' + fmtSize(r.size);
+      a.appendChild(img); a.appendChild(cap);
+      snapGrid.appendChild(a);
+    });
+  }
+
+  // ---------- event log ----------
+  var EV_LABEL = { motion: 'motion', snapshot: 'snapshot', record: 'record', auto: 'auto' };
+  function renderEvents(list) {
+    list = list || [];
+    var sig = list.map(function (e) { return e.t + e.kind + e.id + e.note; }).join('|');
+    if (sig === evSig) return;
+    evSig = sig;
+    if (!list.length) {
+      evList.innerHTML = '<div class="rempty">မှတ်တမ်း မရှိသေးပါ</div>';
+      return;
+    }
+    evList.innerHTML = '';
+    list.slice().reverse().forEach(function (e) {
+      var row = document.createElement('div');
+      row.className = 'evrow ' + e.kind;
+      var t = document.createElement('span'); t.className = 'evt';
+      t.textContent = new Date(e.t * 1000).toLocaleTimeString();
+      var k = document.createElement('span'); k.className = 'evk';
+      k.textContent = EV_LABEL[e.kind] || e.kind;
+      var m = document.createElement('span'); m.className = 'evm';
+      m.textContent = e.id + (e.note ? ' · ' + e.note : '');
+      row.appendChild(t); row.appendChild(k); row.appendChild(m);
+      evList.appendChild(row);
+    });
+  }
+
   // ---------- polling ----------
   async function poll() {
     try {
@@ -271,6 +397,17 @@ body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 -apple-system,
       summary.textContent = online + ' online / ' + data.devices.length + ' device(s)';
       empty.style.display = data.devices.length ? 'none' : 'block';
       renderRecordings(data.recordings || []);
+      renderSnapshots(data.snapshots || []);
+      renderEvents(data.events || []);
+
+      if (!sensInit && typeof data.motion_threshold === 'number') {
+        sensInit = true;
+        sens.value = data.motion_threshold;
+        sensVal.textContent = Math.round(data.motion_threshold * 500) + '%';
+      }
+      if (data.config && snapChk.checked !== !!data.config.snap_on_motion) {
+        snapChk.checked = !!data.config.snap_on_motion;
+      }
     } catch (err) {
       summary.textContent = 'server နဲ့ ချိတ်မရပါ';
     }
