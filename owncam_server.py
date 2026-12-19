@@ -755,6 +755,8 @@ def main():
     ap.add_argument("--public-ip", default=None,
                     help="Public IP or hostname to advertise (VPS / NAT). Cert SAN includes it.")
     ap.add_argument("--bind", default="0.0.0.0", help="Listen address (default 0.0.0.0)")
+    ap.add_argument("--public-port", type=int, default=None,
+                    help="Port shown in the phone URL (default: --port). Use 443 behind a tunnel.")
     ap.add_argument("--motion-threshold", type=float, default=MOTION_THRESH,
                     help="Motion score (0..1) above which a frame counts as motion")
     args = ap.parse_args()
@@ -780,7 +782,9 @@ def main():
     httpd.socket = ctx.wrap_socket(httpd.socket, server_side=True)
     threading.Thread(target=janitor, daemon=True).start()
 
-    phone_url = f"https://{public}:{args.port}/?t={TOKEN}"
+    pub_port = args.public_port or args.port
+    port_part = "" if pub_port == 443 else f":{pub_port}"
+    phone_url = f"https://{public}{port_part}/?t={TOKEN}"
     viewer_url = f"https://127.0.0.1:{args.port}/viewer"
 
     print("=" * 68)
