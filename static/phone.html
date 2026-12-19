@@ -88,6 +88,10 @@ if ('serviceWorker' in navigator) {
         <label>ဖုန်းအမည် (viewer မှာပြမည့်အမည်)</label>
         <input id="name" value="Phone-1" maxlength="24" autocomplete="off">
       </div>
+      <div class="field">
+        <label>WiFi / အုပ်စု အမည် (အိမ် WiFi နာမည်)</label>
+        <input id="net" value="Home WiFi" maxlength="30" autocomplete="off" placeholder="ဥပမာ Home WiFi">
+      </div>
     </div>
     <div class="row">
       <div class="field">
@@ -175,6 +179,20 @@ if ('serviceWorker' in navigator) {
     statusEl.className = 'status' + (cls ? ' ' + cls : '');
     statusEl.innerHTML = '<span class="dot"></span>' + msg;
   }
+
+  // remember the phone name + WiFi group across reloads
+  try {
+    var savedName = localStorage.getItem('owncam.name');
+    var savedNet = localStorage.getItem('owncam.net');
+    if (savedName) $('name').value = savedName;
+    if (savedNet) $('net').value = savedNet;
+  } catch (e) {}
+  $('name').addEventListener('change', function () {
+    try { localStorage.setItem('owncam.name', $('name').value.trim()); } catch (e) {}
+  });
+  $('net').addEventListener('change', function () {
+    try { localStorage.setItem('owncam.net', $('net').value.trim()); } catch (e) {}
+  });
 
   function deviceId() {
     var raw = ($('name').value || 'phone').trim().replace(/[^\w\-]/g, '_').slice(0, 24);
@@ -322,6 +340,7 @@ if ('serviceWorker' in navigator) {
       if (!blob) return;
       var url = '/frame?id=' + encodeURIComponent(deviceId()) +
         '&t=' + encodeURIComponent(token) +
+        '&net=' + encodeURIComponent($('net').value || '') +
         '&w=' + canvas.width + '&h=' + canvas.height +
         '&motion=' + motionVal.toFixed(4);
       var r = await fetch(url, {

@@ -2,103 +2,14 @@
 <html lang="my">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<title>OwnCam — Viewer</title>
-<style>
-:root{--bg:#f2f5fa;--card:#fff;--ink:#172033;--muted:#5b6779;--line:#e1e7f0;--ok:#1f9d5c;--off:#9aa6b8;--accent:#2563eb;--danger:#d23c3c;--warn:#d98a12}
-*{box-sizing:border-box}
-body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"Noto Sans","Padauk",Arial,sans-serif}
-.top{background:linear-gradient(135deg,#16213e,#0f3460);color:#fff;padding:16px 24px;display:flex;align-items:center;gap:14px;flex-wrap:wrap}
-.top .logo{width:36px;height:36px;border-radius:10px;background:linear-gradient(135deg,#4f8ef7,#7b5cf0);display:flex;align-items:center;justify-content:center;font-weight:800}
-.top h1{font-size:18px;margin:0;font-weight:700}
-.top .sub{color:#c9d6ee;font-size:12.5px}
-.top .spacer{flex:1}
-.top .pill{border:1px solid rgba(255,255,255,.25);background:rgba(255,255,255,.08);color:#fff;font-size:12.5px;padding:7px 13px;border-radius:999px;cursor:pointer}
-.top .pill.on{background:#1f9d5c;border-color:#1f9d5c}
-.top .sum{font-size:13px;color:#dbe5f7;background:rgba(255,255,255,.1);padding:6px 12px;border-radius:999px}
-.wrap{max-width:1200px;margin:0 auto;padding:22px 20px 50px}
-.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(330px,1fr));gap:16px}
-.card{background:var(--card);border:1px solid var(--line);border-radius:14px;overflow:hidden;box-shadow:0 4px 18px rgba(20,35,70,.06);transition:box-shadow .2s,border-color .2s}
-.card.motion{border-color:#e3a23a;box-shadow:0 0 0 3px rgba(217,138,18,.18),0 4px 18px rgba(20,35,70,.06)}
-.card .head{display:flex;align-items:center;gap:8px;padding:10px 14px;border-bottom:1px solid var(--line);flex-wrap:wrap}
-.card .dot{width:9px;height:9px;border-radius:50%;background:var(--off);flex:none}
-.card .name{font-weight:700;font-size:14.5px}
-.card .meta{margin-left:auto;color:var(--muted);font-size:12px;white-space:nowrap}
-.tag{font-size:10.5px;font-weight:800;letter-spacing:.5px;padding:2px 8px;border-radius:999px;color:#fff;display:none}
-.tag.show{display:inline-block}
-.tag.motion{background:var(--warn);animation:pulse 1s ease-in-out infinite}
-.tag.rec{background:var(--danger)}
-@keyframes pulse{0%,100%{opacity:1}50%{opacity:.45}}
-.view{position:relative;background:#0b0f18;aspect-ratio:4/3}
-.view img{width:100%;height:100%;object-fit:contain;display:block}
-.offline-tag{position:absolute;inset:0;display:none;align-items:center;justify-content:center;background:rgba(11,15,24,.55);color:#fff;font-size:13px;letter-spacing:.4px;text-align:center;padding:0 18px}
-.card.offline .offline-tag{display:flex}
-.meter{height:6px;background:#eef1f6;overflow:hidden}
-.meter i{display:block;height:100%;width:0%;background:linear-gradient(90deg,#1f9d5c,#d98a12,#d23c3c);transition:width .15s linear}
-.bar{display:flex;gap:8px;padding:9px 12px 0}
-.bar:last-child{padding-bottom:11px}
-.bar a,.bar button,.bar label{flex:1;text-align:center;text-decoration:none;font-size:13px;font-weight:600;padding:8px 8px;border-radius:9px;border:1px solid var(--line);background:#f7f9fd;color:var(--ink);cursor:pointer;user-select:none}
-.bar a:hover,.bar button:hover{border-color:var(--accent);color:var(--accent)}
-.bar button.recording{background:#fdecec;border-color:#f0b4b4;color:var(--danger)}
-.bar label.auto{display:flex;align-items:center;justify-content:center;gap:6px;font-weight:500;font-size:12px;color:var(--muted)}
-.bar label.auto input{accent-color:var(--warn);width:auto;padding:0;margin:0}
-.empty{background:var(--card);border:1px dashed #c7d2e3;border-radius:14px;padding:34px 24px;text-align:center;color:var(--muted);font-size:14px}
-.empty b{color:var(--ink)}
-.recs{margin-top:28px}
-.recs h2{font-size:16px;margin:0 0 10px;display:flex;align-items:center;gap:8px}
-.recs h2 span{font-size:12px;color:var(--muted);font-weight:500}
-.reclist{background:var(--card);border:1px solid var(--line);border-radius:14px;overflow:hidden}
-.recrow{display:flex;align-items:center;gap:12px;padding:10px 14px;border-bottom:1px solid var(--line);font-size:13px}
-.recrow:last-child{border-bottom:0}
-.recrow .rname{font-weight:600;word-break:break-all}
-.recrow .rinfo{color:var(--muted);font-size:12px;margin-left:auto;white-space:nowrap}
-.recrow a{text-decoration:none;font-weight:700;color:var(--accent);border:1px solid var(--line);border-radius:8px;padding:6px 10px;background:#f7f9fd;white-space:nowrap}
-.recrow a:hover{border-color:var(--accent)}
-.rempty{padding:16px 14px;color:var(--muted);font-size:13px}
-@media(max-width:600px){
-  .top{padding:12px 16px;gap:10px}
-  .top h1{font-size:16px}
-  .top .sub{display:none}
-  .wrap{padding:14px 12px 40px}
-  .grid{grid-template-columns:1fr}
-  .toolbar{gap:10px;padding:10px 12px;font-size:12.5px}
-  .toolbar input[type=range]{width:120px}
-  .toolbar .tip{display:none}
-}
-.note{margin-top:20px;color:var(--muted);font-size:12.5px;line-height:1.6}
-.toolbar{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:10px 14px;display:flex;align-items:center;gap:20px;flex-wrap:wrap;margin-bottom:16px;font-size:13px;color:var(--muted)}
-.toolbar label{display:flex;align-items:center;gap:8px;cursor:pointer}
-.toolbar input[type=range]{width:160px;accent-color:var(--warn)}
-.toolbar input[type=checkbox]{accent-color:var(--warn);width:auto}
-.toolbar b{color:var(--ink);font-variant-numeric:tabular-nums;min-width:38px;text-align:right}
-.toolbar .spacer{flex:1}
-.toolbar .tip{font-size:12px;color:var(--off)}
-.snaps{margin-top:28px}
-.snaps h2{font-size:16px;margin:0 0 10px;display:flex;align-items:center;gap:8px}
-.snaps h2 span{font-size:12px;color:var(--muted);font-weight:500}
-.snapgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px}
-.snapcard{display:block;background:var(--card);border:1px solid var(--line);border-radius:10px;overflow:hidden;text-decoration:none;color:var(--ink)}
-.snapcard img{width:100%;aspect-ratio:4/3;object-fit:cover;display:block;background:#0b0f18}
-.snapcard span{display:block;padding:6px 8px;font-size:11px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.snapcard:hover{border-color:var(--accent)}
-.evlog{margin-top:28px}
-.evlog h2{font-size:16px;margin:0 0 10px}
-.evlist{background:var(--card);border:1px solid var(--line);border-radius:14px;overflow:hidden;max-height:260px;overflow-y:auto}
-.evrow{display:flex;gap:10px;align-items:baseline;padding:8px 14px;border-bottom:1px solid var(--line);font-size:12.5px}
-.evrow:last-child{border-bottom:0}
-.evrow .evt{color:var(--muted);font-variant-numeric:tabular-nums;flex:none}
-.evrow .evk{font-weight:700;flex:none;min-width:74px}
-.evrow .evm{color:var(--muted);word-break:break-all}
-.evrow.motion .evk{color:var(--warn)}
-.evrow.record .evk{color:var(--danger)}
-.evrow.snapshot .evk{color:var(--ok)}
-.evrow.auto .evk{color:var(--accent)}
-</style>
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>MHT Camera — Viewer</title>
+<meta name="robots" content="noindex">
 <link rel="manifest" href="/manifest.json">
-<meta name="theme-color" content="#080b14">
+<meta name="theme-color" content="#f3ecff">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
-<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
 <meta name="apple-mobile-web-app-title" content="MHT Camera">
 <link rel="apple-touch-icon" href="/apple-touch-icon.png">
 <link rel="icon" href="/favicon.png" type="image/png">
@@ -109,117 +20,388 @@ if ('serviceWorker' in navigator) {
   });
 }
 </script>
+<style>
+:root{
+  --ink:#2b2340; --muted:#6f6889; --faint:#9b94b3;
+  --glass:rgba(255,255,255,.58);
+  --glass-2:rgba(255,255,255,.42);
+  --line:rgba(255,255,255,.85);
+  --violet:#8b6dff; --pink:#f08bd0; --blue:#6fb4ff;
+  --ok:#35c48a; --warn:#f0a63a; --bad:#f0736a;
+  --shadow:0 24px 60px -28px rgba(96,72,168,.45), 0 2px 8px -4px rgba(96,72,168,.18);
+}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0}
+body{
+  min-height:100vh; color:var(--ink); padding:0 0 48px;
+  font:15px/1.55 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"Noto Sans","Padauk",Arial,sans-serif;
+  background:#f7f2ff; overflow-x:hidden;
+}
+/* pastel blobs behind the glass */
+body::before{
+  content:""; position:fixed; inset:-15%; z-index:-2; pointer-events:none;
+  background:
+    radial-gradient(38vw 38vw at 12% 4%, #c9b6ff 0%, transparent 62%),
+    radial-gradient(34vw 34vw at 88% 10%, #ffc4e4 0%, transparent 60%),
+    radial-gradient(42vw 42vw at 78% 72%, #b6dcff 0%, transparent 62%),
+    radial-gradient(36vw 36vw at 8% 82%, #ffe0c2 0%, transparent 60%),
+    linear-gradient(180deg,#fbf7ff,#f4f1ff 55%,#fdf3f8);
+  filter:blur(6px) saturate(1.05);
+}
+body::after{
+  content:""; position:fixed; inset:0; z-index:-1; pointer-events:none;
+  background:linear-gradient(180deg,rgba(255,255,255,.35),rgba(255,255,255,.05));
+}
+
+.wrap{max-width:960px;margin:0 auto;padding:18px 14px 0}
+
+/* ---------- glass primitives ---------- */
+.glass{
+  background:var(--glass);
+  -webkit-backdrop-filter:blur(26px) saturate(1.5);
+  backdrop-filter:blur(26px) saturate(1.5);
+  border:1px solid var(--line);
+  border-radius:26px;
+  box-shadow:var(--shadow);
+}
+
+/* ---------- top bar ---------- */
+.top{display:flex;align-items:center;gap:12px;padding:10px 12px 10px 10px;margin-bottom:14px;border-radius:999px}
+.logo{
+  width:38px;height:38px;border-radius:13px;flex:none;display:grid;place-items:center;
+  background:linear-gradient(140deg,#8b6dff,#c48bff 60%,#ff9fd4);
+  color:#fff;font-weight:800;font-size:12.5px;letter-spacing:.4px;
+  box-shadow:0 8px 18px -8px rgba(139,109,255,.9);
+}
+.brand{min-width:0}
+.brand h1{margin:0;font:600 15px/1.2 Georgia,"Times New Roman",serif;letter-spacing:.2px;white-space:nowrap}
+.brand .sub{font-size:10.5px;color:var(--faint);letter-spacing:.6px;text-transform:uppercase;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.spacer{flex:1}
+.pill{
+  border:1px solid var(--line);background:rgba(255,255,255,.62);color:var(--ink);
+  border-radius:999px;padding:8px 12px;font-size:12px;font-weight:600;cursor:pointer;
+  display:inline-flex;align-items:center;gap:6px;text-decoration:none;white-space:nowrap;
+  box-shadow:0 6px 16px -12px rgba(96,72,168,.7);transition:transform .15s ease,background .2s
+}
+.pill:active{transform:scale(.96)}
+.pill.on{background:linear-gradient(135deg,#8b6dff,#c48bff);color:#fff;border-color:transparent}
+.iconbtn{width:36px;height:36px;padding:0;justify-content:center;border-radius:50%}
+
+/* ---------- network hero ---------- */
+.hero{padding:18px 20px;margin-bottom:14px;position:relative;overflow:hidden}
+.hero .eyebrow{font-size:10.5px;letter-spacing:1.6px;text-transform:uppercase;color:var(--faint);display:flex;align-items:center;gap:7px}
+.wifi{width:14px;height:14px;flex:none;opacity:.7}
+.hero h2{margin:6px 0 4px;font:600 30px/1.1 Georgia,"Times New Roman",serif;letter-spacing:-.4px;
+  background:linear-gradient(120deg,#5b3fd6,#a855f7 55%,#ec4899);
+  -webkit-background-clip:text;background-clip:text;color:transparent;word-break:break-word}
+.hero .count{font-size:12.5px;color:var(--muted)}
+.chips{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}
+.chip{border:1px solid var(--line);background:rgba(255,255,255,.5);border-radius:999px;padding:6px 12px;
+  font-size:12px;color:var(--muted);cursor:pointer;font-weight:600}
+.chip.sel{background:rgba(139,109,255,.14);border-color:rgba(139,109,255,.5);color:#5b3fd6}
+
+/* ---------- device rail ---------- */
+.rail{display:flex;gap:12px;overflow-x:auto;padding:4px 2px 12px;scrollbar-width:none;scroll-snap-type:x mandatory}
+.rail::-webkit-scrollbar{display:none}
+.dev{
+  flex:none;width:138px;scroll-snap-align:start;padding:14px 12px 12px;border-radius:22px;cursor:pointer;
+  background:rgba(255,255,255,.5);border:1px solid var(--line);
+  -webkit-backdrop-filter:blur(18px);backdrop-filter:blur(18px);
+  box-shadow:0 16px 36px -26px rgba(96,72,168,.55);
+  transition:transform .18s ease,box-shadow .18s ease,border-color .2s,background .2s;
+  text-align:center;position:relative
+}
+.dev:active{transform:scale(.97)}
+.dev.sel{
+  background:rgba(255,255,255,.78);
+  border-color:rgba(139,109,255,.55);
+  box-shadow:0 22px 44px -24px rgba(139,109,255,.85), 0 0 0 3px rgba(139,109,255,.12);
+  transform:translateY(-2px)
+}
+.avatar{
+  width:46px;height:46px;border-radius:16px;margin:0 auto 9px;display:grid;place-items:center;position:relative;
+  background:linear-gradient(140deg,#a78bfa,#f0abfc 55%,#93c5fd);color:#fff;font-weight:800;font-size:15px;
+  box-shadow:0 10px 22px -12px rgba(139,109,255,.95)
+}
+.dev.off .avatar{filter:grayscale(.55) opacity(.75)}
+.avatar .dot{
+  position:absolute;right:-3px;bottom:-3px;width:14px;height:14px;border-radius:50%;
+  border:2.5px solid #fff;background:var(--faint)
+}
+.dev.online .avatar .dot{background:var(--ok);box-shadow:0 0 0 4px rgba(53,196,138,.18)}
+.dev.motion .avatar{box-shadow:0 0 0 3px rgba(240,166,58,.5),0 10px 22px -12px rgba(240,166,58,.9)}
+.dev .dname{font-size:12.5px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.dev .dmeta{font-size:10.5px;color:var(--faint);margin-top:2px}
+.dev .badge{
+  display:none;margin-top:7px;font-size:9.5px;font-weight:800;letter-spacing:.6px;
+  padding:3px 8px;border-radius:999px;background:rgba(240,166,58,.18);color:#b9722a
+}
+.dev.motion .badge{display:inline-block}
+.dev .recbadge{
+  display:none;margin-top:6px;font-size:9.5px;font-weight:800;letter-spacing:.5px;
+  padding:3px 8px;border-radius:999px;background:rgba(240,115,106,.16);color:#c8473e
+}
+.dev.rec .recbadge{display:inline-block}
+
+/* ---------- camera panel ---------- */
+.stage{padding:14px;margin-bottom:14px;border-radius:30px}
+.stage-head{display:flex;align-items:center;gap:10px;padding:2px 6px 12px;flex-wrap:wrap}
+.stage-head .sname{font:600 19px/1.2 Georgia,"Times New Roman",serif}
+.stage-head .smeta{font-size:11.5px;color:var(--faint)}
+.view{
+  position:relative;border-radius:22px;overflow:hidden;background:#1a1630;
+  aspect-ratio:4/3;box-shadow:inset 0 0 0 1px rgba(255,255,255,.14), 0 24px 50px -30px rgba(40,25,90,.9)
+}
+.view img{width:100%;height:100%;object-fit:cover;display:block;background:#1a1630}
+.view .hint{
+  position:absolute;inset:0;display:none;place-items:center;text-align:center;padding:22px;
+  color:#e6dffb;font-size:12.5px;line-height:1.7;background:radial-gradient(circle at 50% 40%,rgba(139,109,255,.35),rgba(20,16,40,.92))
+}
+.view.offline .hint{display:grid}
+.view .live{
+  position:absolute;left:12px;top:12px;display:none;align-items:center;gap:6px;
+  background:rgba(255,255,255,.9);color:#2b2340;border-radius:999px;padding:4px 10px;font-size:10.5px;font-weight:800;letter-spacing:.8px
+}
+.view .live i{width:6px;height:6px;border-radius:50%;background:var(--bad);animation:pulse 1.4s infinite}
+@keyframes pulse{50%{opacity:.25}}
+.view .motionflag{
+  position:absolute;right:12px;top:12px;display:none;
+  background:linear-gradient(135deg,#ffb457,#ff8a7a);color:#fff;border-radius:999px;
+  padding:4px 11px;font-size:10.5px;font-weight:800;letter-spacing:.6px;
+  box-shadow:0 10px 22px -12px rgba(255,138,122,.95)
+}
+.view.motion .motionflag{display:block}
+.view .recflag{
+  position:absolute;right:12px;bottom:12px;display:none;background:rgba(255,255,255,.92);
+  color:#c8473e;border-radius:999px;padding:5px 12px;font-size:10.5px;font-weight:800;letter-spacing:.6px
+}
+.view.rec .recflag{display:block}
+
+.meter{height:5px;border-radius:999px;background:rgba(139,109,255,.14);margin:12px 4px 0;overflow:hidden}
+.meter i{display:block;height:100%;width:0;border-radius:999px;background:linear-gradient(90deg,#8b6dff,#f0abfc);transition:width .25s ease}
+
+.ctrls{display:flex;gap:8px;flex-wrap:wrap;padding:12px 4px 2px}
+.btn{
+  border:1px solid var(--line);background:rgba(255,255,255,.66);color:var(--ink);
+  border-radius:14px;padding:11px 15px;font-size:12.5px;font-weight:700;cursor:pointer;
+  display:inline-flex;align-items:center;gap:7px;text-decoration:none;white-space:nowrap;
+  box-shadow:0 10px 24px -18px rgba(96,72,168,.8);transition:transform .14s ease
+}
+.btn:active{transform:scale(.97)}
+.btn.primary{background:linear-gradient(135deg,#8b6dff,#c084fc);color:#fff;border-color:transparent;box-shadow:0 14px 26px -14px rgba(139,109,255,.95)}
+.btn.danger{background:linear-gradient(135deg,#ff8f7a,#ff6f9c);color:#fff;border-color:transparent}
+.btn[disabled]{opacity:.5}
+.btn.wide{flex:1;justify-content:center}
+
+/* settings row */
+.settings{display:flex;align-items:center;gap:14px;flex-wrap:wrap;margin:0 4px;padding:12px 0 2px;border-top:1px solid rgba(139,109,255,.12);font-size:12px;color:var(--muted)}
+.settings label{display:flex;align-items:center;gap:8px;cursor:pointer}
+.settings input[type=range]{width:130px;accent-color:#8b6dff}
+.settings input[type=checkbox]{accent-color:#8b6dff;width:15px;height:15px}
+.settings b{color:var(--ink);font-variant-numeric:tabular-nums;min-width:36px;text-align:right}
+
+/* ---------- empty states ---------- */
+.blank{padding:34px 24px;text-align:center;margin-bottom:14px}
+.blank h3{margin:0 0 8px;font:600 18px/1.3 Georgia,"Times New Roman",serif}
+.blank p{margin:0;font-size:12.5px;color:var(--muted);line-height:1.75}
+.blank code{background:rgba(139,109,255,.12);border-radius:6px;padding:1px 6px;font-size:11.5px;color:#5b3fd6}
+
+/* ---------- sections ---------- */
+section{margin-bottom:14px;padding:16px 18px}
+section h2{
+  margin:0 0 12px;font:600 15px/1.3 Georgia,"Times New Roman",serif;letter-spacing:.1px;
+  display:flex;align-items:center;gap:8px
+}
+section h2 span{font-size:11.5px;color:var(--faint);font-weight:600;letter-spacing:.3px}
+
+.reclist{display:flex;flex-direction:column;gap:8px}
+.recrow{display:flex;align-items:center;gap:10px;background:rgba(255,255,255,.5);border:1px solid var(--line);
+  border-radius:16px;padding:10px 12px;flex-wrap:wrap}
+.rname{font-size:12px;font-weight:700;word-break:break-all;flex:1;min-width:140px}
+.rinfo{font-size:11px;color:var(--faint)}
+.recrow a{font-size:11.5px;font-weight:700;color:#5b3fd6;text-decoration:none;background:rgba(139,109,255,.12);
+  padding:6px 11px;border-radius:999px}
+.rempty{font-size:12px;color:var(--faint);padding:8px 2px}
+
+.snapgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(108px,1fr));gap:10px}
+.snapcard{display:block;border-radius:16px;overflow:hidden;text-decoration:none;color:var(--muted);
+  background:rgba(255,255,255,.55);border:1px solid var(--line);box-shadow:0 14px 30px -24px rgba(96,72,168,.7)}
+.snapcard img{display:block;width:100%;aspect-ratio:4/3;object-fit:cover;background:#e9e3fb}
+.snapcard span{display:block;font-size:10px;padding:6px 8px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+
+.evlist{display:flex;flex-direction:column;gap:6px;max-height:280px;overflow:auto}
+.evrow{display:flex;gap:9px;align-items:baseline;font-size:11.5px;padding:7px 11px;border-radius:12px;
+  background:rgba(255,255,255,.45);border:1px solid rgba(255,255,255,.7)}
+.evt{color:var(--faint);font-variant-numeric:tabular-nums;flex:none}
+.evk{font-weight:800;font-size:10px;letter-spacing:.6px;text-transform:uppercase;flex:none;
+  padding:2px 7px;border-radius:999px;background:rgba(139,109,255,.14);color:#5b3fd6}
+.evrow.motion .evk{background:rgba(240,166,58,.18);color:#b9722a}
+.evrow.record .evk{background:rgba(240,115,106,.16);color:#c8473e}
+.evrow.snapshot .evk{background:rgba(111,180,255,.2);color:#2c6fbe}
+.evrow.auth .evk{background:rgba(53,196,138,.18);color:#1f8a61}
+.evm{color:var(--muted);word-break:break-word}
+
+.note{margin:14px 2px 0;font-size:11.5px;color:var(--faint);line-height:1.7;text-align:center}
+
+/* ---------- mobile ---------- */
+@media (max-width:640px){
+  .wrap{padding:12px 11px 0}
+  .top{padding:8px 10px 8px 8px;gap:9px;border-radius:22px}
+  .brand h1{font-size:14px}
+  .brand .sub{display:none}
+  .pill{padding:7px 10px;font-size:11px}
+  .hero{padding:16px 16px;border-radius:24px}
+  .hero h2{font-size:25px}
+  .stage{padding:11px;border-radius:26px}
+  .ctrls .btn{flex:1;justify-content:center;padding:11px 10px}
+  section{padding:14px 14px;border-radius:24px}
+}
+@media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+</style>
 </head>
 <body>
-<div class="top">
-  <div class="logo">OC</div>
-  <div>
-    <h1>OwnCam Viewer</h1>
-    <div class="sub">ကိုယ်ပိုင် ဖုန်း camera များ — ကိုယ်ပိုင် WiFi အတွင်းသာ</div>
-  </div>
-  <div class="spacer"></div>
-  <button id="sound" class="pill" type="button">🔔 Sound OFF</button>
-  <button id="install" class="pill" type="button" hidden>📲 Install</button>
-  <div class="sum" id="summary">ရှာနေသည်...</div>
-  <a class="pill" href="/logout" style="text-decoration:none">Logout</a>
-</div>
 <div class="wrap">
-  <div class="toolbar">
-    <label>Motion sensitivity
-      <input type="range" id="sens" min="0.002" max="0.08" step="0.002" value="0.02">
-      <b id="sensVal">20%</b>
-    </label>
-    <label><input type="checkbox" id="snapChk" checked> Save snapshot on motion</label>
-    <span class="spacer"></span>
-    <span class="tip">နည်းလေ ပိုထိခိုက်လွယ်လေ (phone က motion score 0–100%)</span>
+
+  <header class="top glass">
+    <div class="logo">MC</div>
+    <div class="brand">
+      <h1>MHT Camera</h1>
+      <div class="sub">Your phones · your network</div>
+    </div>
+    <div class="spacer"></div>
+    <button id="sound" class="pill iconbtn" type="button" title="Sound alert" aria-label="Sound alert">
+      <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M18 8a6 6 0 1 0-12 0c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.7 21a2 2 0 0 1-3.4 0"/>
+      </svg>
+    </button>
+    <button id="install" class="pill" type="button" hidden>Install</button>
+    <a class="pill" href="/logout">Logout</a>
+  </header>
+
+  <section class="hero glass" style="padding-bottom:16px">
+    <div class="eyebrow">
+      <svg class="wifi" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+        <path d="M2 8.5a15 15 0 0 1 20 0"/><path d="M5.5 12.5a10 10 0 0 1 13 0"/><path d="M9 16.5a5 5 0 0 1 6 0"/><circle cx="12" cy="20" r="1.2" fill="currentColor"/>
+      </svg>
+      <span>Current network</span>
+    </div>
+    <h2 id="netName">—</h2>
+    <div class="count" id="summary">ရှာနေသည်...</div>
+    <div class="chips" id="netChips"></div>
+  </section>
+
+  <div class="rail" id="rail"></div>
+
+  <div class="blank glass" id="blank">
+    <h3>ဖုန်း camera မချိတ်ရသေးပါ</h3>
+    <p>
+      ကင်မရာပို့မယ့် ဖုန်းက <code>https://mhtcamera.callmekoko.cv/?t=…</code> ကိုဖွင့်ပြီး
+      <b>▶ စတင်ပါ</b> ကိုနှိပ်ပါ။<br>
+      WiFi / အုပ်စု အမည် ကို ဖုန်း page မှာ ရိုက်ထည့်ထားရင် ဒီအပေါ်မှာ အုပ်စုခွဲပြပါမယ်။
+    </p>
   </div>
 
-  <div class="grid" id="grid"></div>
-  <div class="empty" id="empty">
-    <b>ဖုန်း camera မချိတ်ရသေးပါ။</b><br>
-    ဖုန်း browser မှာ PC terminal က ပြထားတဲ့ <b>Phone URL</b> ကိုဖွင့်ပြီး <b>▶ စတင်ပါ</b> ကိုနှိပ်ပါ။<br>
-    ချိတ်လာတာနဲ့ ဒီစာမျက်နှာမှာ live tile ပေါ်လာပါမယ်။
+  <div class="stage glass" id="stage" style="display:none">
+    <div class="stage-head">
+      <div>
+        <div class="sname" id="sName">—</div>
+        <div class="smeta" id="sMeta"></div>
+      </div>
+      <div class="spacer"></div>
+      <button class="btn" id="fsBtn" type="button">⛶ Full</button>
+    </div>
+
+    <div class="view offline" id="view">
+      <img id="feed" alt="">
+      <div class="live"><i></i>LIVE</div>
+      <div class="motionflag">● MOTION</div>
+      <div class="recflag" id="recFlag">● REC</div>
+      <div class="hint" id="viewHint">ဒီ device က ပုံမပို့နေပါ — ဖုန်း page မှာ ▶ စတင်ပါ ကို နှိပ်ထားပါ</div>
+    </div>
+
+    <div class="meter"><i id="meterFill"></i></div>
+
+    <div class="ctrls">
+      <button class="btn primary wide" id="recBtn" type="button">● Record</button>
+      <a class="btn" id="snapBtn" href="#" download>⬇ Snapshot</a>
+      <button class="btn" id="autoBtn" type="button">⚡ Auto</button>
+    </div>
+
+    <div class="settings">
+      <label>Motion sensitivity
+        <input type="range" id="sens" min="0.002" max="0.08" step="0.002" value="0.02">
+        <b id="sensVal">20%</b>
+      </label>
+      <label><input type="checkbox" id="snapChk" checked> Save snapshot on motion</label>
+    </div>
   </div>
 
-  <section class="recs">
+  <section class="glass">
     <h2>🎞 Recordings <span id="recCount"></span></h2>
-    <div class="reclist" id="recList"><div class="rempty">မရိုက်ထားသေးပါ — tile ပေါ်က ● Record ကိုနှိပ်ပါ (သို့) auto on motion ကို အမှန်ခြစ်ပါ</div></div>
+    <div class="reclist" id="recList"><div class="rempty">မရိုက်ထားသေးပါ — Record ကိုနှိပ်ပါ (သို့) Auto on motion ဖွင့်ပါ</div></div>
   </section>
 
-  <section class="snaps">
+  <section class="glass">
     <h2>📸 Motion snapshots <span id="snapCount"></span></h2>
-    <div class="snapgrid" id="snapGrid"></div>
+    <div class="snapgrid" id="snapGrid"><div class="rempty">Motion မဖြစ်သေးပါ</div></div>
   </section>
 
-  <section class="evlog">
+  <section class="glass">
     <h2>📜 Event log</h2>
     <div class="evlist" id="evList"><div class="rempty">မှတ်တမ်း မရှိသေးပါ</div></div>
   </section>
 
-  <div class="note">
-    <b>မှတ်ချက်:</b> ဒီ viewer က PC (127.0.0.1) ကနေပဲ ဖွင့်လို့ရပါတယ်။ ဖုန်းတွေက သူတို့ browser ထဲက "စတင်ပါ" ကိုနှိပ်မှ၊
-    permission ခွင့်ပြုမှသာ ပုံပို့ပါတယ်။ ဖုန်းပေါ်က "ရပ်ပါ" နှိပ်လိုက်တာနဲ့ ချက်ချင်းရပ်သွားပါတယ်။
-    Recording ဖိုင်တွေက ဒီ PC ရဲ့ <code>owncam/recordings/</code> folder ထဲမှာပဲ သိမ်းပါတယ် — VLC / QuickTime (AVI) နဲ့ ဖွင့်ကြည့်နိုင်ပါတယ်။
-  </div>
+  <p class="note">
+    Camera stream က server ကနေ တိုက်ရိုက်လာတယ် — WiFi / data ရှိရမယ်။<br>
+    Recording ဖိုင်တွေကို <code>recordings/</code> folder ထဲမှာ သိမ်းထားတယ် (VLC နဲ့ဖွင့်လို့ရ)။
+  </p>
 </div>
 
 <script>
 (function () {
-  var grid = document.getElementById('grid');
-  var empty = document.getElementById('empty');
-  var summary = document.getElementById('summary');
-  var recList = document.getElementById('recList');
-  var recCount = document.getElementById('recCount');
-  var soundBtn = document.getElementById('sound');
-  var cards = new Map();
-  var prevMotion = {};
-  var soundOn = false;
-  var audioCtx = null;
-  var recSig = '';
-  var sens = document.getElementById('sens');
-  var sensVal = document.getElementById('sensVal');
-  var snapChk = document.getElementById('snapChk');
-  var snapGrid = document.getElementById('snapGrid');
-  var snapCount = document.getElementById('snapCount');
-  var evList = document.getElementById('evList');
-  var sensInit = false;
-  var snapSig = '';
-  var evSig = '';
-  var sensTimer = null;
+  'use strict';
+  var $ = function (id) { return document.getElementById(id); };
+  var rail = $('rail'), stage = $('stage'), view = $('view'), feed = $('feed');
+  var summary = $('summary'), netName = $('netName'), netChips = $('netChips'), blank = $('blank');
+  var sName = $('sName'), sMeta = $('sMeta'), meterFill = $('meterFill'), recFlag = $('recFlag');
+  var recBtn = $('recBtn'), autoBtn = $('autoBtn'), snapBtn = $('snapBtn'), fsBtn = $('fsBtn');
+  var sens = $('sens'), sensVal = $('sensVal'), snapChk = $('snapChk');
+  var recList = $('recList'), recCount = $('recCount');
+  var snapGrid = $('snapGrid'), snapCount = $('snapCount');
+  var evList = $('evList');
+  var soundBtn = $('sound');
 
-  // ---------- config toolbar ----------
+  var cards = {};          // device id -> element
+  var prevMotion = {};     // id -> bool (for beep edge)
+  var devices = [];        // last status devices
+  var selected = localStorage.getItem('mhtcam.selected') || '';
+  var selNet = localStorage.getItem('mhtcam.net') || '';
+  var streamId = '';       // device currently loaded in <img>
+  var soundOn = false, audioCtx = null;
+  var sensInit = false, sensTimer = null;
+  var recSig = '', snapSig = '', evSig = '', netSig = '';
+
   function postConfig(q) {
     return fetch('/config?' + q, { method: 'POST', cache: 'no-store' }).catch(function () {});
   }
-  sens.addEventListener('input', function () {
-    var v = Number(sens.value);
-    sensVal.textContent = Math.round(v * 500) + '%';
-    clearTimeout(sensTimer);
-    sensTimer = setTimeout(function () { postConfig('motion=' + v.toFixed(4)); }, 250);
-  });
-  snapChk.addEventListener('change', function () {
-    postConfig('snap=' + (snapChk.checked ? '1' : '0'));
-  });
 
-  // ---------- sound alert ----------
+  // ---------- sound ----------
   soundBtn.addEventListener('click', function () {
     soundOn = !soundOn;
     soundBtn.classList.toggle('on', soundOn);
-    soundBtn.textContent = soundOn ? '🔔 Sound ON' : '🔔 Sound OFF';
+    soundBtn.title = soundOn ? 'Sound ON' : 'Sound OFF';
     if (soundOn && !audioCtx) {
       try { audioCtx = new (window.AudioContext || window.webkitAudioContext)(); } catch (e) { audioCtx = null; }
     }
-    if (soundOn && audioCtx && audioCtx.state === 'suspended') { audioCtx.resume(); }
+    if (soundOn && audioCtx && audioCtx.state === 'suspended') audioCtx.resume();
   });
 
   function beep() {
     if (!soundOn || !audioCtx) return;
     try {
       [0, 0.22].forEach(function (delay) {
-        var o = audioCtx.createOscillator();
-        var g = audioCtx.createGain();
-        o.type = 'sine';
-        o.frequency.value = 880;
+        var o = audioCtx.createOscillator(), g = audioCtx.createGain();
+        o.type = 'sine'; o.frequency.value = 880;
         var t = audioCtx.currentTime + delay;
         g.gain.setValueAtTime(0.0001, t);
         g.gain.exponentialRampToValueAtTime(0.2, t + 0.02);
@@ -230,89 +412,196 @@ if ('serviceWorker' in navigator) {
     } catch (e) {}
   }
 
-  // ---------- cards ----------
+  // ---------- settings ----------
+  sens.addEventListener('input', function () {
+    var v = Number(sens.value);
+    sensVal.textContent = Math.round(v * 500) + '%';
+    clearTimeout(sensTimer);
+    sensTimer = setTimeout(function () { postConfig('motion=' + v.toFixed(4)); }, 250);
+  });
+  snapChk.addEventListener('change', function () {
+    postConfig('snap=' + (snapChk.checked ? '1' : '0'));
+  });
+
+  // ---------- device cards ----------
+  function initials(id) {
+    var parts = String(id).split(/[\s\-_.]+/).filter(Boolean);
+    if (!parts.length) return '?';
+    if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
+    return (parts[0][0] + parts[1][0]).toUpperCase();
+  }
+
   function makeCard(id) {
     var el = document.createElement('div');
-    el.className = 'card offline';
+    el.className = 'dev';
     el.innerHTML =
-      '<div class="head"><span class="dot"></span><b class="name"></b>' +
-      '<span class="tag motion">● MOTION</span><span class="tag rec"></span>' +
-      '<span class="meta"></span></div>' +
-      '<div class="view"><img class="feed" alt=""><div class="offline-tag">offline — ဖုန်း page မှာ ▶ စတင်ပါ နှိပ်ပါ</div></div>' +
-      '<div class="meter"><i></i></div>' +
-      '<div class="bar"><button class="rec" type="button">● Record</button>' +
-      '<label class="auto"><input type="checkbox" class="autoChk"> auto on motion</label></div>' +
-      '<div class="bar"><a class="snap" href="#" download>⬇ Snapshot</a><button class="fs" type="button">⛶ Fullscreen</button></div>';
-
-    var img = el.querySelector('.feed');
-    img.src = '/live?id=' + encodeURIComponent(id) + '&ts=' + Date.now();
-
-    var recBtn = el.querySelector('.rec');
-    recBtn.addEventListener('click', async function () {
-      var isRec = recBtn.classList.contains('recording');
-      recBtn.disabled = true;
-      try {
-        await fetch('/record?id=' + encodeURIComponent(id) + '&action=' + (isRec ? 'stop' : 'start'),
-          { method: 'POST', cache: 'no-store' });
-      } catch (e) {}
-      recBtn.disabled = false;
-      poll();
-    });
-
-    var autoChk = el.querySelector('.autoChk');
-    autoChk.addEventListener('change', async function () {
-      try {
-        await fetch('/autorecord?id=' + encodeURIComponent(id) + '&enabled=' + (autoChk.checked ? '1' : '0'),
-          { method: 'POST', cache: 'no-store' });
-      } catch (e) {}
-      poll();
-    });
-
-    el.querySelector('.fs').addEventListener('click', function () {
-      if (img.requestFullscreen) img.requestFullscreen();
-      else if (img.webkitRequestFullscreen) img.webkitRequestFullscreen();
-    });
-
-    var snap = el.querySelector('.snap');
-    snap.href = '/snapshot?id=' + encodeURIComponent(id);
-    snap.addEventListener('click', function () {
-      snap.download = id + '-' + new Date().toISOString().replace(/[:.]/g, '-') + '.jpg';
+      '<div class="avatar"><span class="ini"></span><span class="dot"></span></div>' +
+      '<div class="dname"></div><div class="dmeta"></div>' +
+      '<div class="badge">● MOTION</div><div class="recbadge">● REC</div>';
+    el.querySelector('.ini').textContent = initials(id);
+    el.addEventListener('click', function () {
+      selected = id;
+      localStorage.setItem('mhtcam.selected', id);
+      renderSelection();
     });
     return el;
   }
 
   function updateCard(el, d) {
-    el.querySelector('.name').textContent = d.id;
-    var meta = d.w + '×' + d.h + ' · ' + d.fps + ' fps';
-    meta += d.online ? ' · ' + d.last_seen_ago + 's ago' : ' · offline';
-    el.querySelector('.meta').textContent = meta;
-    el.classList.toggle('offline', !d.online);
-    el.querySelector('.dot').style.background = d.online ? 'var(--ok)' : 'var(--off)';
-
-    // motion
+    el.querySelector('.dname').textContent = d.id;
+    el.querySelector('.dmeta').textContent = d.online
+      ? d.fps + ' fps · ' + d.w + '×' + d.h
+      : 'offline · ' + d.last_seen_ago + 's';
+    el.classList.toggle('online', !!d.online);
+    el.classList.toggle('off', !d.online);
     el.classList.toggle('motion', !!d.motion_recent);
-    el.querySelector('.tag.motion').classList.toggle('show', !!d.motion_recent);
-    el.querySelector('.meter i').style.width = Math.min(100, Math.round((d.motion || 0) * 500)) + '%';
-
-    // recording
-    var recTag = el.querySelector('.tag.rec');
-    var recBtn = el.querySelector('.rec');
-    if (d.recording) {
-      recTag.classList.add('show');
-      recTag.textContent = '● REC ' + (d.recording.tag === 'motion' ? 'motion ' : '') + d.recording.seconds.toFixed(0) + 's';
-      recBtn.classList.add('recording');
-      recBtn.textContent = '■ Stop recording';
-    } else {
-      recTag.classList.remove('show');
-      recBtn.classList.remove('recording');
-      recBtn.textContent = '● Record';
-    }
-
-    var chk = el.querySelector('.autoChk');
-    if (chk.checked !== !!d.auto_record) chk.checked = !!d.auto_record;
+    el.classList.toggle('rec', !!d.recording);
+    el.classList.toggle('sel', d.id === selected);
   }
 
-  // ---------- recordings list ----------
+  // ---------- selection / stage ----------
+  function pickDevice() {
+    return devices.filter(function (d) { return d.id === selected; })[0] || null;
+  }
+
+  function renderSelection() {
+    Object.keys(cards).forEach(function (id) { cards[id].classList.toggle('sel', id === selected); });
+    var d = pickDevice();
+    if (!d) { stage.style.display = 'none'; return; }
+    stage.style.display = 'block';
+    sName.textContent = d.id;
+    var meta = d.w + '×' + d.h + ' · ' + d.fps + ' fps · ' +
+      (d.online ? d.last_seen_ago + 's ago' : 'offline');
+    if (d.net) meta += ' · ' + d.net;
+    sMeta.textContent = meta;
+
+    if (streamId !== d.id) {
+      streamId = d.id;
+      feed.src = '/live?id=' + encodeURIComponent(d.id) + '&ts=' + Date.now();
+      snapBtn.href = '/snapshot?id=' + encodeURIComponent(d.id);
+    }
+    snapBtn.download = d.id + '-' + new Date().toISOString().replace(/[:.]/g, '-') + '.jpg';
+
+    view.classList.toggle('offline', !d.online);
+    view.classList.toggle('motion', !!d.motion_recent);
+    view.classList.toggle('rec', !!d.recording);
+    meterFill.style.width = Math.min(100, Math.round((d.motion || 0) * 500)) + '%';
+
+    if (d.recording) {
+      recBtn.textContent = '■ Stop';
+      recBtn.classList.remove('primary'); recBtn.classList.add('danger');
+      recFlag.textContent = '● REC ' + (d.recording.tag === 'motion' ? 'motion ' : '') + d.recording.seconds.toFixed(0) + 's';
+    } else {
+      recBtn.textContent = '● Record';
+      recBtn.classList.add('primary'); recBtn.classList.remove('danger');
+    }
+    autoBtn.classList.toggle('on', !!d.auto_record);
+    autoBtn.textContent = d.auto_record ? '⚡ Auto ON' : '⚡ Auto';
+  }
+
+  recBtn.addEventListener('click', async function () {
+    var d = pickDevice();
+    if (!d) return;
+    var isRec = !!d.recording;
+    recBtn.disabled = true;
+    try {
+      await fetch('/record?id=' + encodeURIComponent(d.id) + '&action=' + (isRec ? 'stop' : 'start'),
+        { method: 'POST', cache: 'no-store' });
+    } catch (e) {}
+    recBtn.disabled = false;
+    poll();
+  });
+
+  autoBtn.addEventListener('click', async function () {
+    var d = pickDevice();
+    if (!d) return;
+    try {
+      await fetch('/autorecord?id=' + encodeURIComponent(d.id) + '&enabled=' + (d.auto_record ? '0' : '1'),
+        { method: 'POST', cache: 'no-store' });
+    } catch (e) {}
+    poll();
+  });
+
+  fsBtn.addEventListener('click', function () {
+    if (feed.requestFullscreen) feed.requestFullscreen();
+    else if (feed.webkitRequestFullscreen) feed.webkitRequestFullscreen();
+  });
+
+  // ---------- networks ----------
+  function renderNetworks(nets, list) {
+    nets = nets || [];
+    var active = selNet || (nets[0] && nets[0].key) || '';
+    var sig = active + '|' + nets.map(function (n) { return n.key + ':' + n.devices + ':' + n.online; }).join(',');
+    if (sig === netSig) return;
+    netSig = sig;
+
+    var cur = nets.filter(function (n) { return n.key === active; })[0] || nets[0] || null;
+    netName.textContent = cur ? cur.name : 'No network';
+    var on = list.filter(function (d) { return d.online; }).length;
+    summary.textContent = list.length
+      ? (on + ' online · ' + list.length + ' device' + (list.length > 1 ? 's' : ''))
+      : 'device မရှိသေးပါ';
+
+    if (nets.length > 1) {
+      netChips.innerHTML = '';
+      nets.forEach(function (n) {
+        var c = document.createElement('button');
+        c.type = 'button';
+        c.className = 'chip' + (n.key === active ? ' sel' : '');
+        c.textContent = n.name + ' · ' + n.online + '/' + n.devices;
+        c.addEventListener('click', function () {
+          selNet = n.key;
+          localStorage.setItem('mhtcam.net', n.key);
+          netSig = '';
+          renderNetworks(nets, devices);
+          renderRail();
+        });
+        netChips.appendChild(c);
+      });
+    } else {
+      netChips.innerHTML = '';
+    }
+  }
+
+  function activeNetKey() {
+    var nets = [];
+    devices.forEach(function (d) {
+      var k = d.net || d.ip || 'unknown';
+      if (nets.indexOf(k) < 0) nets.push(k);
+    });
+    if (selNet && nets.indexOf(selNet) >= 0) return selNet;
+    return nets[0] || '';
+  }
+
+  function renderRail() {
+    var key = activeNetKey();
+    var list = devices.filter(function (d) { return (d.net || d.ip || 'unknown') === key; });
+    if (!list.length) list = devices;
+
+    // drop cards that left
+    var keep = {};
+    list.forEach(function (d) { keep[d.id] = 1; });
+    Object.keys(cards).forEach(function (id) {
+      if (!keep[id]) { cards[id].remove(); delete cards[id]; delete prevMotion[id]; }
+    });
+
+    list.forEach(function (d) {
+      var el = cards[d.id];
+      if (!el) {
+        el = makeCard(d.id);
+        cards[d.id] = el;
+        rail.appendChild(el);
+      }
+      updateCard(el, d);
+      if (d.motion_recent && !prevMotion[d.id]) beep();
+      prevMotion[d.id] = !!d.motion_recent;
+    });
+
+    blank.style.display = devices.length ? 'none' : 'block';
+    rail.style.display = devices.length ? 'flex' : 'none';
+  }
+
+  // ---------- recordings / snapshots / events ----------
   function fmtSize(n) {
     if (n < 1024) return n + ' B';
     if (n < 1024 * 1024) return (n / 1024).toFixed(1) + ' KB';
@@ -325,7 +614,7 @@ if ('serviceWorker' in navigator) {
     if (sig === recSig) return;
     recSig = sig;
     if (!list.length) {
-      recList.innerHTML = '<div class="rempty">မရိုက်ထားသေးပါ — tile ပေါ်က ● Record ကိုနှိပ်ပါ (သို့) auto on motion ကို အမှန်ခြစ်ပါ</div>';
+      recList.innerHTML = '<div class="rempty">မရိုက်ထားသေးပါ — Record ကိုနှိပ်ပါ (သို့) Auto on motion ဖွင့်ပါ</div>';
       return;
     }
     recList.innerHTML = '';
@@ -341,7 +630,6 @@ if ('serviceWorker' in navigator) {
     });
   }
 
-  // ---------- motion snapshots ----------
   function renderSnapshots(list) {
     list = list || [];
     snapCount.textContent = list.length ? '(' + list.length + ')' : '';
@@ -356,13 +644,10 @@ if ('serviceWorker' in navigator) {
     list.forEach(function (r) {
       var a = document.createElement('a');
       a.className = 'snapcard';
-      a.href = r.url;
-      a.download = r.name;
+      a.href = r.url; a.download = r.name;
       a.title = r.name + ' — ' + fmtSize(r.size);
       var img = document.createElement('img');
-      img.loading = 'lazy';
-      img.src = r.url;
-      img.alt = r.name;
+      img.loading = 'lazy'; img.src = r.url; img.alt = r.name;
       var cap = document.createElement('span');
       cap.textContent = new Date(r.mtime * 1000).toLocaleTimeString() + ' · ' + fmtSize(r.size);
       a.appendChild(img); a.appendChild(cap);
@@ -370,8 +655,7 @@ if ('serviceWorker' in navigator) {
     });
   }
 
-  // ---------- event log ----------
-  var EV_LABEL = { motion: 'motion', snapshot: 'snapshot', record: 'record', auto: 'auto' };
+  var EV_LABEL = { motion: 'motion', snapshot: 'snap', record: 'record', auto: 'auto', net: 'net', auth: 'auth' };
   function renderEvents(list) {
     list = list || [];
     var sig = list.map(function (e) { return e.t + e.kind + e.id + e.note; }).join('|');
@@ -402,27 +686,25 @@ if ('serviceWorker' in navigator) {
       var r = await fetch('/status', { cache: 'no-store' });
       if (!r.ok) throw new Error('HTTP ' + r.status);
       var data = await r.json();
-      var ids = new Set(data.devices.map(function (d) { return d.id; }));
+      devices = data.devices || [];
 
-      cards.forEach(function (el, id) {
-        if (!ids.has(id)) { el.remove(); cards.delete(id); delete prevMotion[id]; }
-      });
+      // keep selection valid
+      if (selected && !devices.some(function (d) { return d.id === selected; })) {
+        selected = '';
+        localStorage.removeItem('mhtcam.selected');
+      }
+      renderNetworks(data.networks || [], devices);
+      renderRail();
 
-      data.devices.forEach(function (d) {
-        var el = cards.get(d.id);
-        if (!el) {
-          el = makeCard(d.id);
-          cards.set(d.id, el);
-          grid.appendChild(el);
-        }
-        updateCard(el, d);
-        if (d.motion_recent && !prevMotion[d.id]) beep();
-        prevMotion[d.id] = !!d.motion_recent;
-      });
+      if (!selected && devices.length) {
+        // auto-pick first online device of the active network
+        var key = activeNetKey();
+        var cand = devices.filter(function (d) { return (d.net || d.ip || 'unknown') === key; });
+        var first = cand.filter(function (d) { return d.online; })[0] || cand[0];
+        if (first) { selected = first.id; localStorage.setItem('mhtcam.selected', first.id); }
+      }
+      renderSelection();
 
-      var online = data.devices.filter(function (d) { return d.online; }).length;
-      summary.textContent = online + ' online / ' + data.devices.length + ' device(s)';
-      empty.style.display = data.devices.length ? 'none' : 'block';
       renderRecordings(data.recordings || []);
       renderSnapshots(data.snapshots || []);
       renderEvents(data.events || []);
@@ -464,7 +746,6 @@ if ('serviceWorker' in navigator) {
   if (standalone) { btn.hidden = true; return; }
   var isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent);
   if (isIOS && !deferred) {
-    // iOS Safari has no install prompt — show the manual steps instead.
     btn.hidden = false;
     btn.addEventListener('click', function () {
       alert('Safari ရဲ့ အောက်ခြေ Share (⬆) ခလုတ်ကို နှိပ်ပြီး "Add to Home Screen" ကို ရွေးပါ။');

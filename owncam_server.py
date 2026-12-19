@@ -500,6 +500,12 @@ def save_motion_snapshot(did, jpeg):
     return name
 
 
+def clean_label(raw):
+    """Human label from the phone (WiFi name / room name). Safe chars only."""
+    txt = re.sub(r"[^\w \-.'()&]", "", str(raw or ""), flags=re.UNICODE)
+    return txt.strip()[:40]
+
+
 def new_device(did):
     return {
         "id": did, "seq": 0, "frames": 0, "recent": [],
@@ -507,6 +513,7 @@ def new_device(did):
         "motion": 0.0, "motion_ts": 0.0, "last_motion": 0.0, "motion_events": 0,
         "rec": None, "auto_record": False, "last_recording": None,
         "last_snap": 0.0, "snapshots": 0,
+        "net": "", "ip": "", "joined": time.time(),
     }
 
 
@@ -534,6 +541,8 @@ def sanitize_device(d):
         "snapshots": d["snapshots"],
         "recording": rec.info() if rec else None,
         "last_recording": d["last_recording"],
+        "net": d.get("net") or "",
+        "ip": d.get("ip") or "",
     }
 
 
@@ -604,6 +613,16 @@ class Handler(BaseHTTPRequestHandler):
     def _authorized(self):
         """Viewer access: direct localhost (SSH tunnel) or a valid session cookie."""
         return self._local_only() or check_session(self._cookie(COOKIE_NAME))
+
+    def _client_ip(self):
+        """Real client IP (Cloudflare puts the phone's IP in CF-Connecting-IP)."""
+        cf = self.headers.get("CF-Connecting-IP")
+        if cf:
+            return cf.strip()[:45]
+        xff = self.headers.get("X-Forwarded-For")
+        if xff:
+            return xff.split(",")[0].strip()[:45]
+        return (self.client_address[0] if self.client_address else "")[:45]
 
     def _local_only(self):
         if self.client_address[0] not in VIEWER_ALLOWED:
@@ -688,7 +707,19 @@ class Handler(BaseHTTPRequestHandler):
                 for did in [k for k, v in DEVICES.items() if now - v["last"] > DEVICE_FORGET_SEC]:
                     DEVICES.pop(did, None)
                 devices = [sanitize_device(v) for v in DEVICES.values()]
+            nets = {}
+            for dv in devices:
+                key = dv["net"] or dv["ip"] or "unknown"
+                n = nets.setdefault(key, {
+                    "key": key,
+                    "name": dv["net"] or ("WiFi · " + (dv["ip"] or "?")),
+                    "devices": 0, "online": 0,
+                })
+                n["devices"] += 1
+                if dv["online"]:
+                    n["online"] += 1
             return self._json({
+                "networks": sorted(nets.values(), key=lambda n: (-n["online"], n["name"])),
                 "devices": devices,
                 "recordings": list_recordings(),
                 "snapshots": list_snapshots()[:30],
@@ -879,6 +910,8 @@ class Handler(BaseHTTPRequestHandler):
         except ValueError:
             w = h = 0
         motion = to_float((qs.get("motion") or ["0"])[0])
+        net = clean_label((qs.get("net") or [""])[0])
+        ip = self._client_ip()
         now = time.time()
 
         with LOCK:
@@ -886,6 +919,12 @@ class Handler(BaseHTTPRequestHandler):
             if d is None:
                 d = new_device(did)
                 DEVICES[did] = d
+            if net:
+                if net != d.get("net"):
+                    log_event("net", did, net)
+                d["net"] = net
+            if ip:
+                d["ip"] = ip
             d["jpeg"] = body
             d["seq"] += 1
             d["frames"] += 1
