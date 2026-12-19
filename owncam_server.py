@@ -97,6 +97,15 @@ def get_local_ip():
         s.close()
 
 
+def san_entry(host):
+    """IP -> IP:1.2.3.4, anything else -> DNS:hostname."""
+    try:
+        socket.inet_aton(host)
+        return f"IP:{host}"
+    except OSError:
+        return f"DNS:{host}"
+
+
 def ensure_cert(ips):
     """Create a self-signed certificate (with IP SANs) using openssl."""
     os.makedirs(CERT_DIR, exist_ok=True)
@@ -113,7 +122,7 @@ def ensure_cert(ips):
     # regenerate if the PC's IP changed (e.g. switched to a phone hotspot)
     if os.path.exists(cert) and os.path.exists(key) and have_meta == want:
         return cert, key
-    san = ",".join([f"IP:{ip}" for ip in ips] + ["DNS:localhost"])
+    san = ",".join([san_entry(h) for h in ips] + ["DNS:localhost"])
     base = [
         "openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes",
         "-keyout", key, "-out", cert, "-days", "825", "-subj", "/CN=owncam.local",
@@ -736,6 +745,9 @@ def main():
     ap = argparse.ArgumentParser(description="OwnCam — view your own phones' cameras on your own WiFi")
     ap.add_argument("--port", type=int, default=8443)
     ap.add_argument("--token", default=None, help="Shared token for phone uploads (default: random)")
+    ap.add_argument("--public-ip", default=None,
+                    help="Public IP or hostname to advertise (VPS / NAT). Cert SAN includes it.")
+    ap.add_argument("--bind", default="0.0.0.0", help="Listen address (default 0.0.0.0)")
     ap.add_argument("--motion-threshold", type=float, default=MOTION_THRESH,
                     help="Motion score (0..1) above which a frame counts as motion")
     args = ap.parse_args()
@@ -743,27 +755,33 @@ def main():
     MOTION_THRESH = max(0.001, min(0.5, args.motion_threshold))
     TOKEN = args.token or secrets.token_urlsafe(5).replace("-", "x").replace("_", "y")
     local_ip = get_local_ip()
+    public = (args.public_ip or local_ip).strip()
+    san_hosts = [local_ip, "127.0.0.1"]
+    if public not in san_hosts:
+        san_hosts.append(public)
 
     try:
-        cert, key = ensure_cert([local_ip, "127.0.0.1"])
+        cert, key = ensure_cert(san_hosts)
     except RuntimeError as e:
         print(f"[!] {e}")
         sys.exit(1)
 
     os.makedirs(RECORD_DIR, exist_ok=True)
-    httpd = Server(("0.0.0.0", args.port), Handler)
+    httpd = Server((args.bind, args.port), Handler)
     ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     ctx.load_cert_chain(certfile=cert, keyfile=key)
     httpd.socket = ctx.wrap_socket(httpd.socket, server_side=True)
     threading.Thread(target=janitor, daemon=True).start()
 
-    phone_url = f"https://{local_ip}:{args.port}/?t={TOKEN}"
+    phone_url = f"https://{public}:{args.port}/?t={TOKEN}"
     viewer_url = f"https://127.0.0.1:{args.port}/viewer"
 
     print("=" * 68)
     print("  OwnCam v3 — your own phones' cameras, on your own WiFi")
     print("=" * 68)
     print(f"  PC IP        : {local_ip}")
+    if public != local_ip:
+        print(f"  Public addr  : {public}")
     print(f"  Phone URL    : {phone_url}")
     print(f"  Viewer (PC)  : {viewer_url}")
     print(f"  Token        : {TOKEN}")

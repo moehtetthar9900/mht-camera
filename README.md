@@ -139,6 +139,41 @@ Browser မှာ `https://127.0.0.1:8443/viewer` ဖွင့်ပါ → cert
 
 ---
 
+## VPS ပေါ်မှာ run နည်း
+
+Server က Python stdlib ပဲသုံးလို့ VPS ပေါ်မှာ တိုက်ရိုက် run လို့ရတယ်။ ဒါပေမယ့် သတိထားရမယ့်အချက် ၃ ခု ရှိတယ် —
+
+**1) Public IP ကို ပြောပေးရမယ်** (VPS တော်တော်များများက private IP ပဲပြနေတတ်တယ်)
+```bash
+python3 owncam_server.py --port 8443 --public-ip 203.0.113.10
+```
+`--public-ip` ပေးထားရင် Phone URL နဲ့ certificate SAN မှာ အဲ့ IP/domain ကို သုံးမယ်။
+
+**2) Viewer ကို SSH tunnel နဲ့ပဲ ဖွင့်ပါ** (viewer/status/live/config က `127.0.0.1` ကနေမှ ရတယ်)
+```bash
+# ကိုယ့် PC မှာ
+ssh -L 8443:127.0.0.1:8443 user@VPS_IP
+# ပြီးရင် browser မှာ
+https://127.0.0.1:8443/viewer
+```
+
+**3) Firewall** — VPS ရဲ့ security group / ufw မှာ TCP 8443 ကို ဖွင့်ထားရမယ်
+```bash
+sudo ufw allow 8443/tcp
+```
+
+**systemd service (နောက်ခံ run ရန်)**
+```bash
+sudo cp deploy/owncam.service /etc/systemd/system/
+sudo nano /etc/systemd/system/owncam.service     # YOUR_PUBLIC_IP / path ကို ပြင်
+sudo systemctl daemon-reload && sudo systemctl enable --now owncam
+journalctl -u owncam -f                          # Phone URL + token ကြည့်
+```
+
+> ⚠️ VPS က internet ပေါ်မှာ ရှိတာမို့ token ကို ခိုင်မာတဲ့ တစ်ခု သတ်မှတ်ပါ (`--token ...`)။
+> `http://` မဟုတ်ဘဲ `https://` ပဲ သုံးပါ။ 8443 ကို ကမ္ဘာလုံးအတွက် ဖွင့်ထားချင်မရှိရင်
+> security group မှာ ကိုယ့် IP / ဖုန်း IP ကိုပဲ allow လုပ်ပါ။
+
 ## Options
 
 ```bash
