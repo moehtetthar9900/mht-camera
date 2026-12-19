@@ -41,6 +41,7 @@ Usage:
 """
 
 import argparse
+import hashlib
 import hmac
 import json
 import os
@@ -77,6 +78,12 @@ EVENT_KEEP = 200          # in-memory event log length
 
 CONFIG = {"snap_on_motion": True}
 
+ADMIN_PASS = ""            # set in main() (--admin-pass or generated, persisted)
+SESSION_KEY = b""          # HMAC key for session cookies
+SESSION_TTL = 7 * 86400    # 7 days
+COOKIE_NAME = "owncam_session"
+LOGIN_FAILS = {}           # ip -> [count, locked_until]
+
 LOCK = threading.Lock()
 DEVICES = {}              # id -> state dict
 EVENTS = []               # newest last: {t, kind, id, note}
@@ -86,6 +93,49 @@ TOKEN = ""                # set in main()
 # --------------------------------------------------------------------------
 # Helpers
 # --------------------------------------------------------------------------
+def load_session_key():
+    """Persistent HMAC key so logins survive a server restart."""
+    os.makedirs(CERT_DIR, exist_ok=True)
+    path = os.path.join(CERT_DIR, "session.key")
+    try:
+        with open(path, "rb") as f:
+            k = f.read()
+        if len(k) >= 32:
+            return k
+    except OSError:
+        pass
+    k = secrets.token_bytes(32)
+    try:
+        with open(path, "wb") as f:
+            f.write(k)
+        os.chmod(path, 0o600)
+    except OSError:
+        pass
+    return k
+
+
+def make_session(ttl=SESSION_TTL):
+    exp = int(time.time()) + ttl
+    payload = f"v1.{exp}"
+    sig = hmac.new(SESSION_KEY, payload.encode(), hashlib.sha256).hexdigest()
+    return f"{payload}.{sig}"
+
+
+def check_session(token):
+    try:
+        ver, exp, sig = (token or "").split(".")
+    except ValueError:
+        return False
+    payload = f"{ver}.{exp}"
+    good = hmac.new(SESSION_KEY, payload.encode(), hashlib.sha256).hexdigest()
+    if not hmac.compare_digest(sig, good):
+        return False
+    try:
+        return int(exp) > time.time()
+    except ValueError:
+        return False
+
+
 def get_local_ip():
     s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     try:
@@ -479,6 +529,18 @@ class Handler(BaseHTTPRequestHandler):
     def _json(self, obj, code=200):
         self._send(code, json.dumps(obj, ensure_ascii=False), "application/json; charset=utf-8")
 
+    def _cookie(self, name):
+        raw = self.headers.get("Cookie", "")
+        for part in raw.split(";"):
+            k, _, v = part.strip().partition("=")
+            if k == name:
+                return v
+        return ""
+
+    def _authorized(self):
+        """Viewer access: direct localhost (SSH tunnel) or a valid session cookie."""
+        return self._local_only() or check_session(self._cookie(COOKIE_NAME))
+
     def _local_only(self):
         if self.client_address[0] not in VIEWER_ALLOWED:
             return False
@@ -488,6 +550,17 @@ class Handler(BaseHTTPRequestHandler):
             if self.headers.get(h):
                 return False
         return True
+
+    def _redirect(self, location, cookie=None):
+        self.send_response(302)
+        self.send_header("Location", location)
+        if cookie:
+            self.send_header("Set-Cookie", cookie)
+        self.send_header("Content-Length", "0")
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Connection", "close")
+        self.end_headers()
+        self.close_connection = True
 
     def _serve_static(self, name):
         path = os.path.join(STATIC_DIR, name)
@@ -506,13 +579,19 @@ class Handler(BaseHTTPRequestHandler):
         if path in ("/", "/phone", "/phone.html"):
             return self._serve_static("phone.html")
 
+        if path in ("/login", "/login.html"):
+            return self._serve_static("login.html")
+
+        if path == "/logout":
+            return self._redirect("/login", f"{COOKIE_NAME}=; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=0")
+
         if path in ("/viewer", "/viewer.html"):
-            if not self._local_only():
-                return self._send(403, "viewer is localhost-only", "text/plain")
+            if not self._authorized():
+                return self._redirect("/login")
             return self._serve_static("viewer.html")
 
         if path == "/status":
-            if not self._local_only():
+            if not self._authorized():
                 return self._send(403, "forbidden", "text/plain")
             now = time.time()
             with LOCK:
@@ -529,12 +608,12 @@ class Handler(BaseHTTPRequestHandler):
             })
 
         if path == "/live":
-            if not self._local_only():
+            if not self._authorized():
                 return self._send(403, "forbidden", "text/plain")
             return self._stream_mjpeg(clean_id((qs.get("id") or [""])[0]))
 
         if path == "/snapshot":
-            if not self._local_only():
+            if not self._authorized():
                 return self._send(403, "forbidden", "text/plain")
             did = clean_id((qs.get("id") or [""])[0])
             with LOCK:
@@ -547,7 +626,7 @@ class Handler(BaseHTTPRequestHandler):
             })
 
         if path.startswith("/recordings/"):
-            if not self._local_only():
+            if not self._authorized():
                 return self._send(403, "forbidden", "text/plain")
             name = unquote(path[len("/recordings/"):])
             if not re.fullmatch(r"[\w.\-]+\.avi", name):
@@ -563,7 +642,7 @@ class Handler(BaseHTTPRequestHandler):
             })
 
         if path.startswith("/snapshots/"):
-            if not self._local_only():
+            if not self._authorized():
                 return self._send(403, "forbidden", "text/plain")
             name = unquote(path[len("/snapshots/"):])
             if not re.fullmatch(r"[\w.\-]+\.jpg", name):
@@ -585,11 +664,14 @@ class Handler(BaseHTTPRequestHandler):
         parsed = urlsplit(self.path)
         path, qs = parsed.path, parse_qs(parsed.query)
 
+        if path == "/login":
+            return self._handle_login()
+
         if path == "/frame":
             return self._handle_frame(qs)
 
         if path in ("/record", "/autorecord", "/config"):
-            if not self._local_only():
+            if not self._authorized():
                 return self._send(403, "forbidden", "text/plain")
             return self._handle_control(path, qs)
 
@@ -607,6 +689,47 @@ class Handler(BaseHTTPRequestHandler):
             if not chunk:
                 break
             left -= len(chunk)
+
+    def _login_error(self, msg, code):
+        html = (
+            '<!DOCTYPE html><html lang="my"><head><meta charset="utf-8">'
+            '<meta name="viewport" content="width=device-width,initial-scale=1">'
+            '<title>Login — OwnCam</title><style>'
+            'body{margin:0;background:#080b14;color:#e8eefc;font:16px/1.6 -apple-system,BlinkMacSystemFont,'
+            '"Segoe UI",Roboto,"Noto Sans","Padauk",sans-serif;display:flex;align-items:center;'
+            'justify-content:center;min-height:100vh;padding:24px}'
+            '.box{background:#111827;border:1px solid #1e293b;border-radius:16px;padding:28px;max-width:380px;width:100%}'
+            '.err{color:#ffb3b3;background:#3a1717;border:1px solid #6b2b2b;border-radius:10px;padding:12px 14px;font-size:14px}'
+            'a{display:inline-block;margin-top:18px;color:#7fb0ff;text-decoration:none;font-weight:600}'
+            '</style></head><body><div class="box">'
+            f'<div class="err">{msg}</div><a href="/login">← ပြန်စမ်းမယ်</a>'
+            '</div></body></html>'
+        )
+        return self._send(code, html, "text/html; charset=utf-8")
+
+    def _handle_login(self):
+        ip = self.client_address[0]
+        cnt, until = LOGIN_FAILS.get(ip, [0, 0.0])
+        if until > time.time():
+            return self._login_error("အကြိမ်များစွာ မှားထားတယ် — တစ်မိနစ်နေပြီး ပြန်စမ်းပါ", 429)
+        try:
+            length = int(self.headers.get("Content-Length", "0"))
+        except ValueError:
+            length = 0
+        body = self.rfile.read(min(max(length, 0), 4096)).decode("utf-8", "replace")
+        form = parse_qs(body)
+        given = (form.get("password") or [""])[0]
+        if not ADMIN_PASS or not hmac.compare_digest(given, ADMIN_PASS):
+            cnt += 1
+            if cnt >= 8:
+                LOGIN_FAILS[ip] = [0, time.time() + 60]
+            else:
+                LOGIN_FAILS[ip] = [cnt, 0.0]
+            return self._login_error("Password မှားနေတယ်", 401)
+        LOGIN_FAILS.pop(ip, None)
+        cookie = (f"{COOKIE_NAME}={make_session()}; Path=/; HttpOnly; Secure; "
+                  f"SameSite=Lax; Max-Age={SESSION_TTL}")
+        return self._redirect("/viewer", cookie)
 
     def _handle_frame(self, qs):
         token = (qs.get("t") or [""])[0]
@@ -763,10 +886,12 @@ class Server(ThreadingHTTPServer):
 # Main
 # --------------------------------------------------------------------------
 def main():
-    global TOKEN, MOTION_THRESH
+    global TOKEN, MOTION_THRESH, ADMIN_PASS, SESSION_KEY
     ap = argparse.ArgumentParser(description="OwnCam — view your own phones' cameras on your own WiFi")
     ap.add_argument("--port", type=int, default=8443)
     ap.add_argument("--token", default=None, help="Shared token for phone uploads (default: random)")
+    ap.add_argument("--admin-pass", default=None,
+                    help="Password for the web viewer/login (default: generated, saved in certs/admin.pass)")
     ap.add_argument("--public-ip", default=None,
                     help="Public IP or hostname to advertise (VPS / NAT). Cert SAN includes it.")
     ap.add_argument("--bind", default="0.0.0.0", help="Listen address (default 0.0.0.0)")
@@ -777,6 +902,24 @@ def main():
     args = ap.parse_args()
 
     MOTION_THRESH = max(0.001, min(0.5, args.motion_threshold))
+    SESSION_KEY = load_session_key()
+    if args.admin_pass:
+        ADMIN_PASS = args.admin_pass
+    else:
+        pass_file = os.path.join(CERT_DIR, "admin.pass")
+        try:
+            ADMIN_PASS = open(pass_file, encoding="utf-8").read().strip()
+        except OSError:
+            ADMIN_PASS = ""
+        if len(ADMIN_PASS) < 6:
+            ADMIN_PASS = secrets.token_urlsafe(9).replace("-", "k").replace("_", "m")
+            try:
+                os.makedirs(CERT_DIR, exist_ok=True)
+                with open(pass_file, "w", encoding="utf-8") as f:
+                    f.write(ADMIN_PASS)
+                os.chmod(pass_file, 0o600)
+            except OSError:
+                pass
     TOKEN = args.token or secrets.token_urlsafe(5).replace("-", "x").replace("_", "y")
     local_ip = get_local_ip()
     public = (args.public_ip or local_ip).strip()
@@ -810,7 +953,9 @@ def main():
         print(f"  Public addr  : {public}")
     print(f"  Phone URL    : {phone_url}")
     print(f"  Viewer (PC)  : {viewer_url}")
+    print(f"  Viewer (web) : https://{public}{port_part}/login")
     print(f"  Token        : {TOKEN}")
+    print(f"  Admin pass   : {ADMIN_PASS}")
     print(f"  Recordings   : {RECORD_DIR}")
     print(f"  Snapshots    : {SNAP_DIR}")
     print(f"  Motion thresh: {MOTION_THRESH}")

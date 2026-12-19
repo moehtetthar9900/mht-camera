@@ -1,0 +1,53 @@
+<!DOCTYPE html>
+<html lang="my">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Login — MHT Camera</title>
+<meta name="robots" content="noindex">
+<style>
+:root{--bg:#080b14;--card:#111827;--line:#1e293b;--ink:#e8eefc;--muted:#8b9bb4;--blue:#4f8ef7;--violet:#7b5cf0}
+*{box-sizing:border-box}
+body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;padding:24px;
+  background:radial-gradient(700px 380px at 70% 0%,rgba(79,142,247,.20),transparent 60%),var(--bg);
+  color:var(--ink);font:16px/1.6 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"Noto Sans","Padauk",Arial,sans-serif}
+.card{width:100%;max-width:380px;background:var(--card);border:1px solid var(--line);border-radius:18px;padding:28px}
+.brand{display:flex;align-items:center;gap:11px;margin-bottom:22px}
+.mark{width:36px;height:36px;border-radius:10px;background:linear-gradient(135deg,var(--blue),var(--violet));
+  display:flex;align-items:center;justify-content:center;font-weight:800;font-size:14px;color:#fff}
+h1{font-size:18px;margin:0;letter-spacing:-.2px}
+p.sub{margin:2px 0 0;font-size:12.5px;color:var(--muted)}
+label{display:block;font-size:12.5px;color:var(--muted);margin-bottom:7px;letter-spacing:.3px}
+input{width:100%;background:#0c1322;border:1px solid var(--line);color:var(--ink);border-radius:11px;
+  padding:13px 14px;font-size:15px;outline:none}
+input:focus{border-color:var(--blue);box-shadow:0 0 0 3px rgba(79,142,247,.15)}
+button{width:100%;margin-top:14px;border:0;border-radius:11px;padding:13px;font-size:15px;font-weight:700;color:#fff;
+  background:linear-gradient(135deg,var(--blue),var(--violet));cursor:pointer}
+button:active{transform:translateY(1px)}
+.note{margin:18px 0 0;font-size:12.5px;color:var(--muted);line-height:1.65}
+.note b{color:#cfe0ff}
+</style>
+</head>
+<body>
+<form class="card" method="post" action="/login" autocomplete="off">
+  <div class="brand">
+    <span class="mark">MC</span>
+    <div>
+      <h1>MHT Camera</h1>
+      <p class="sub">OwnCam viewer · admin only</p>
+    </div>
+  </div>
+
+  <label for="pw">Admin password</label>
+  <input id="pw" name="password" type="password" autofocus required placeholder="••••••••">
+
+  <button type="submit">ဝင်မယ် →</button>
+
+  <p class="note">
+    ဒီ password ကို server က run တဲ့အခါ terminal/journal မှာ ပြထားတယ်
+    (<b>certs/admin.pass</b> ဖိုင်ထဲလည်း သိမ်းထားတယ်)။
+    ကိုယ့် PC ကနေ SSH tunnel နဲ့ ဝင်တာဆိုရင် login မလိုပါဘူး။
+  </p>
+</form>
+</body>
+</html>
