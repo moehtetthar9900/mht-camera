@@ -1,10 +1,9 @@
 #!/bin/sh
-# MHT Camera — တစ်ခလုတ် စတင်ရန် (macOS / Linux)
+# MHT Cam — one-command start (macOS / Linux)
 #
-#   ./start.sh                       # default: port 8443
-#   ./start.sh --port 9443           # option တွေ ဆက်ပေးလို့ရ (owncam_server.py --help ကြည့်)
-#
-# လုပ်ပေးတာ: python3 / ffmpeg ရှိမရှိ စစ် → server ကို ဒီ folder ထဲကနေ run → URL တွေ ပြ
+#   ./start.sh                    # HTTPS on :8443
+#   ./start.sh --http             # plain HTTP
+#   ./start.sh --port 9000        # any option from: python3 mhtcam.py --help
 
 set -e
 cd "$(dirname "$0")"
@@ -15,12 +14,8 @@ if ! command -v python3 >/dev/null 2>&1; then
 fi
 
 if ! command -v ffmpeg >/dev/null 2>&1; then
-  echo "⚠ ffmpeg မတွေ့ပါ — IP camera stream ဖွင့်ဖို့ လိုတယ်"
-  echo "   macOS : brew install ffmpeg"
-  echo "   Ubuntu: sudo apt install ffmpeg"
-  echo "   (ffmpeg မရှိလည်း server က run မယ် — ဖုန်း camera ကတော့ ရတယ်)"
+  echo "⚠ ffmpeg မတွေ့ပါ — IP camera stream ဖွင့်ဖို့ လိုတယ် (brew install ffmpeg / sudo apt install ffmpeg)"
   echo
 fi
 
-echo "▶ MHT Camera စတင်နေသည်… (ရပ်ရန် Ctrl+C)"
-exec python3 owncam_server.py "$@"
+exec python3 mhtcam.py "$@"
