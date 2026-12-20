@@ -1,17 +1,18 @@
 #!/bin/sh
 # MHT Camera — MacBook မှာ "အမြဲ run" (auto start) + ကိုယ်ပိုင် domain နဲ့ Cloudflare Tunnel
 #
-#   ./deploy/setup-mac-tunnel.sh cam.example.com                 # port default 8443
-#   ./deploy/setup-mac-tunnel.sh cam.example.com 9443
-#   ./deploy/setup-mac-tunnel.sh cam.example.com --no-awake      # caffeinate မထည့်
+#   ./deploy/setup-mac-tunnel.sh                                 # default: mhtcamera.callmekoko.cv, port 8443
+#   ./deploy/setup-mac-tunnel.sh 9443                            # port ပြောင်း
+#   ./deploy/setup-mac-tunnel.sh other.example.com               # domain ပြောင်း
+#   ./deploy/setup-mac-tunnel.sh --no-awake                      # caffeinate မထည့်
 #   ./deploy/setup-mac-tunnel.sh --status
 #   ./deploy/setup-mac-tunnel.sh --uninstall
 #
 # လုပ်ပေးတာ (တစ်ခါပဲ run ရမယ်):
 #   1) cloudflared ရှိမရှိ စစ် (မရှိရင် brew install)
 #   2) cloudflared tunnel login        (browser ပွင့်လာ → Cloudflare account ရွေး → domain authorize)
-#   3) tunnel "mhtcam" ဖန်တီး (ရှိပြီးသားဆိုရင် ပြန်သုံး)
-#   4) cam.example.com → tunnel DNS route
+#   3) tunnel "mhtcam" (သို့ mhtcam-mac) ဖန်တီး — ဒီ Mac မှာ credentials ရှိပြီးသားဆို ပြန်သုံး
+#   4) mhtcamera.callmekoko.cv → tunnel DNS route (--overwrite-dns: VPS tunnel ကနေ ဒီ Mac ကို ရွှေ့)
 #   5) ~/.cloudflared/config.yml ရေး (ingress → https://127.0.0.1:PORT, noTLSVerify)
 #   6) launchd (LaunchAgents) ၃ ခု တင်:
 #        local.mhtcam.server  → owncam_server.py  (boot မှာ အလိုလို စ၊ ပြတ်ရင် ပြန်)
@@ -48,8 +49,8 @@ for a in "$@"; do
     -h|--help)    sed -n '2,30p' "$0"; exit 0 ;;
     *)
       if [ "${ACCESS_NEXT:-0}" = "1" ]; then ACCESS_NEXT=0; say "· --access ကို မသုံးတော့ပါ — Firebase admin Gmail ကပဲ တံခါးခံတယ်"
+      elif [ -z "$(printf '%s' "$a" | tr -d '0-9')" ]; then PORT="$a"   # ဂဏန်းသက်သက် = port
       elif [ -z "$DOMAIN" ]; then DOMAIN="$a"
-      elif [ "$PORT" = "8443" ]; then PORT="$a"
       else say "✗ နားမလည်တဲ့ argument: $a"; exit 1
       fi ;;
   esac
@@ -103,7 +104,7 @@ if [ "$MODE" = "uninstall" ]; then
   exit 0
 fi
 
-[ -n "$DOMAIN" ] || { say "usage: $0 <sub.domain.com> [port] [--no-awake]"; exit 1; }
+[ -n "$DOMAIN" ] || DOMAIN="mhtcamera.callmekoko.cv"   # default domain
 
 DIR="$(cd "$(dirname "$0")/.." && pwd)"
 
@@ -130,32 +131,52 @@ else
 fi
 
 # ---------- 3) tunnel ----------
-TID="$(cloudflared tunnel list --output json 2>/dev/null | python3 -c '
+tunnel_id() {   # $1 = tunnel name → id (empty if not found)
+  cloudflared tunnel list --output json 2>/dev/null | python3 -c '
 import json,sys
+name=sys.argv[1]
 try: items=json.load(sys.stdin) or []
 except Exception: items=[]
 for t in items:
-    if t.get("name")=="'"$TUNNEL"'":
+    if t.get("name")==name:
         print(t.get("id","")); break
-' 2>/dev/null || true)"
+' "$1" 2>/dev/null || true
+}
 
+TID=""
+# ၁) ဒီ Mac မှာ credentials ရှိပြီးသား tunnel ရှိလား
+for NAME in mhtcam mhtcam-mac; do
+  CAND="$(tunnel_id "$NAME")"
+  if [ -n "$CAND" ] && [ -f "$CFDIR/$CAND.json" ]; then
+    TUNNEL="$NAME"; TID="$CAND"; break
+  fi
+done
+
+# ၂) မရှိရင် အသစ်ဖန်တီး — account ထဲမှာ နာမည်တူ (ဥပမာ VPS က mhtcam) ရှိနေရင် mhtcam-mac သုံး
 if [ -z "$TID" ]; then
-  say "▶ tunnel \"$TUNNEL\" ဖန်တီးနေသည်…"
-  cloudflared tunnel create "$TUNNEL" >/dev/null
-  TID="$(cloudflared tunnel list --output json | python3 -c '
-import json,sys
-for t in json.load(sys.stdin):
-    if t.get("name")=="'"$TUNNEL"'":
-        print(t.get("id","")); break
-')"
+  NAME="mhtcam"
+  N=1
+  while [ -n "$(tunnel_id "$NAME")" ]; do
+    if [ "$N" -eq 1 ]; then NAME="mhtcam-mac"; else NAME="mhtcam-mac-$N"; fi
+    N=$((N+1))
+    if [ "$N" -gt 9 ]; then say "✗ tunnel နာမည် ရှာမရပါ"; exit 1; fi
+  done
+  say "▶ tunnel \"$NAME\" ဖန်တီးနေသည်…"
+  cloudflared tunnel create "$NAME" >/dev/null
+  TUNNEL="$NAME"
+  TID="$(tunnel_id "$NAME")"
 fi
 [ -n "$TID" ] || { say "✗ tunnel id မရပါ"; exit 1; }
 say "✓ tunnel: $TUNNEL ($TID)"
 
 # ---------- 4) DNS ----------
 say "▶ DNS route: $DOMAIN → $TUNNEL"
-cloudflared tunnel route dns "$TUNNEL" "$DOMAIN" >/dev/null 2>&1 || \
-  say "  (route ရှိပြီးသား ဖြစ်နိုင် — ဆက်သွားမယ်)"
+if cloudflared tunnel route dns --overwrite-dns "$TUNNEL" "$DOMAIN" >/dev/null 2>&1; then
+  say "✓ DNS: $DOMAIN → $TID.cfargotunnel.com"
+else
+  say "  ⚠ DNS route မရပါ — Cloudflare dashboard → DNS → Records မှာ"
+  say "     $DOMAIN  CNAME  $TID.cfargotunnel.com  (Proxied) ကို ကိုယ်တိုင်ထည့်ပါ"
+fi
 
 # ---------- 5) config.yml ----------
 cat > "$CFDIR/config.yml" <<EOF
@@ -326,6 +347,7 @@ say "  • ဖုန်း/4G ကနေ အဲ့ URL ဖွင့် → login 
 say "  • MacBook က အိမ် WiFi (camera တွေရှိတဲ့ WiFi) ပေါ် ချိတ်ထားရမယ်"
 say "  • Mac အိပ်မသွားအောင် caffeinate (local.mhtcam.awake) တင်ထားပြီ"
 say "    ဖုံး (lid) ပိတ်ထားရင်တော့ အိပ်နိုင်တယ် — ဖုံးဖွင့်ထားပါ / power ချိတ်ထားပါ"
+say "  • VPS က tunnel ကို ရပ်ထားလို့ရ (DNS က ဒီ Mac ကို ညွှန်နေပြီ)"
 say "  • စစ်ရန်: ./deploy/setup-mac-tunnel.sh --status"
 say "  • log: tail -f /tmp/mhtcam-server.log  ·  tail -f /tmp/mhtcam-tunnel.log"
 say "────────────────────────────────────────────────────────────"

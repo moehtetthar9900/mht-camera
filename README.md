@@ -128,7 +128,7 @@ Cloudflare header (`CF-Connecting-IP`) ကို `_client_ip()` က ဖတ်ပ
 
 ```bash
 cd "mht-camera (2)"
-./deploy/setup-mac-tunnel.sh cam.example.com
+./deploy/setup-mac-tunnel.sh          # default domain: mhtcamera.callmekoko.cv
 ```
 
 လုပ်ပေးတာ —
@@ -138,7 +138,7 @@ cd "mht-camera (2)"
 | 1 | `cloudflared` ရှိမရှိ စစ် (မရှိရင် `brew install`) |
 | 2 | `cloudflared tunnel login` — browser ပွင့်လာ → domain authorize |
 | 3 | tunnel `mhtcam` ဖန်တီး (ရှိပြီးသားဆို ပြန်သုံး) |
-| 4 | `cam.example.com` → tunnel DNS route (Cloudflare DNS မှာ CNAME အလိုလိုထည့်) |
+| 4 | `mhtcamera.callmekoko.cv` → tunnel DNS route (`--overwrite-dns` — VPS tunnel ကို ညွှန်နေရင် ဒီ Mac ကို ရွှေ့ပေးတယ်) |
 | 5 | `~/.cloudflared/config.yml` — ingress `https://127.0.0.1:8443` + `noTLSVerify` |
 | 6 | launchd `local.mhtcam.server` (server) + `local.mhtcam.tunnel` (cloudflared) + `local.mhtcam.awake` (caffeinate) — `RunAtLoad` + `KeepAlive` → boot မှာ စ၊ ပြတ်ရင် ၁၀ စက္ကန့်အတွင်း ပြန် |
 | 7 | URL + admin password ကို ပြ |
@@ -146,14 +146,14 @@ cd "mht-camera (2)"
 ရွေးချယ်စရာ flag —
 
 ```bash
-./deploy/setup-mac-tunnel.sh cam.example.com --no-awake   # caffeinate မထည့်
+./deploy/setup-mac-tunnel.sh --no-awake   # caffeinate မထည့်
 ./deploy/setup-mac-tunnel.sh --status                     # run နေသလား + log + HTTP စစ်
 ./deploy/setup-mac-tunnel.sh --uninstall                  # launchd ၃ ခု ဖျက်
 ```
 
 **လိုအပ်ချက် ၄ ခု**
 
-1. **domain က Cloudflare ပေါ်မှာ ရှိရမယ်** (nameserver ကို Cloudflare ကို ညွှန်ထား) — `cam.example.com` ကို DNS record က script က ထည့်ပေးမယ်။
+1. **domain က Cloudflare ပေါ်မှာ ရှိရမယ်** (nameserver ကို Cloudflare ကို ညွှန်ထား) — `mhtcamera.callmekoko.cv` ရဲ့ CNAME ကို script က ဒီ Mac ရဲ့ tunnel ဆီ ရွှေ့ပေးမယ်။ တခြား domain သုံးချင်ရင် arg နဲ့ ပေးပါ။
 2. **MacBook က အိမ် WiFi (camera တွေရှိတဲ့ WiFi) ပေါ် ချိတ်ထားရမယ်** — server က အဲ့ WiFi ပေါ်က camera တွေကို ဖတ်တာမို့။
 3. **Mac အိပ်မသွားရ** — script က `caffeinate -i -m -s` ကို launchd agent (`local.mhtcam.awake`)
    နဲ့ တင်ပေးထားတယ် (power ချိတ်ထားရင် အလုပ်လုပ်တယ်)။ ဖုံး (lid) ပိတ်ထားရင်တော့ macOS က
@@ -162,7 +162,7 @@ cd "mht-camera (2)"
    `firebase.json` ထဲက `admins` list (ဥပမာ `moehtetthar30@gmail.com`) နဲ့ပဲ Google sign-in ဝင်လို့ရမယ်၊
    တခြား Gmail ဆိုရင် "ခွင့်မပြုထားပါ" နဲ့ ငြင်းမယ်။ Cloudflare Access/OTP မလိုပါ။
    **လိုတာ ၁ ခု** — Firebase Console → Authentication → Settings → **Authorized domains** မှာ
-   `cam.example.com` ထည့်ထားပါ (မထည့်ရင် `auth/unauthorized-domain`)။
+   `mhtcamera.callmekoko.cv` ထည့်ထားပါ — ဒီ domain က အရင်ကတည်းက ထည့်ထားပြီးသား ဖြစ်နိုင်တယ် (မထည့်ရင် `auth/unauthorized-domain`)။
    Password login က fallback အနေနဲ့ ကျန်နေတယ် (`certs/admin.pass`) — လုံးဝပိတ်ချင်ရင် `--admin-pass`
    ကို ရှည်ခိုင်မာတာထားပါ။
 
@@ -179,7 +179,7 @@ launchctl list | grep mhtcam            # သုံးခု ပေါ်နေ�
 curl -sk https://127.0.0.1:8443/auth/config   # "enabled": true ဖြစ်ရမယ် (Google login ON)
 tail -f /tmp/mhtcam-server.log          # server log
 tail -f /tmp/mhtcam-tunnel.log          # tunnel log
-curl -I https://cam.example.com/login   # အပြင်ကနေ 200/302 ရရမယ်
+curl -I https://mhtcamera.callmekoko.cv/login   # အပြင်ကနေ 200/302 ရရမယ်
 ```
 
 **ရပ်ရန် / ဖျက်ရန်**
@@ -457,14 +457,16 @@ Browser မှာ `https://127.0.0.1:8443/viewer` ဖွင့်ပါ → cert
 
 ### Cloudflare Tunnel နဲ့ တင်ထားတဲ့ setup (လက်ရှိ live)
 
-`mhtcamera.callmekoko.cv` → Cloudflare Tunnel → VPS ရဲ့ `127.0.0.1:8443` (port 8443 ကို internet မှာ မဖွင့်ထားဘူး)
+`mhtcamera.callmekoko.cv` → Cloudflare Tunnel → **MacBook** ရဲ့ `127.0.0.1:8443` (port 8443 ကို internet မှာ မဖွင့်ထားဘူး)
 
 | အချက် | တန်ဖိုး |
 |---|---|
-| Phone URL | `https://mhtcamera.callmekoko.cv/?t=<TOKEN>` |
-| Server | `/opt/mht-camera` · systemd `owncam.service` · `--bind 127.0.0.1 --public-ip mhtcamera.callmekoko.cv --public-port 443` |
-| Tunnel ingress | `mhtcamera.callmekoko.cv → https://127.0.0.1:8443` (`noTLSVerify: true`) |
-| Viewer | SSH tunnel ကနေပဲ — `ssh -L 8443:127.0.0.1:8443 root@VPS` → `https://127.0.0.1:8443/viewer` |
+| URL | `https://mhtcamera.callmekoko.cv/viewer` (login → admin Gmail) |
+| Server | MacBook · launchd `local.mhtcam.server` · `--bind 127.0.0.1 --public-ip mhtcamera.callmekoko.cv --public-port 443` |
+| Tunnel | launchd `local.mhtcam.tunnel` → `cloudflared tunnel run mhtcam-mac` · ingress `mhtcamera.callmekoko.cv → https://127.0.0.1:8443` (`noTLSVerify: true`) |
+| အိပ်မသွား | launchd `local.mhtcam.awake` → `caffeinate -i -m -s` |
+| စစ်ရန် | `./deploy/setup-mac-tunnel.sh --status` |
+| အဟောင်း (VPS) | `/opt/mht-camera` · systemd `owncam.service` — DNS က Mac ကို ညွှန်နေပြီဆိုတော့ ရပ်ထားလို့ရ |
 
 **ဘာကြောင့် viewer ကို tunnel ကနေ မရအောင် ကာထားလဲ:** cloudflared က `127.0.0.1` ကနေ ချိတ်တာမို့ `_local_only()` က tunnel request ကိုပါ localhost လို့ မှားယွင်းယူဆနိုင်တယ်။
 ဒါကြောင့် `CF-Connecting-IP` / `CF-Ray` / `Cdn-Loop` header ပါလာရင် local မဟုတ်ဘူးလို့ သတ်မှတ်ထားတယ် → viewer/status/live/config တွေ public ကနေ 403 ပြန်တယ်။

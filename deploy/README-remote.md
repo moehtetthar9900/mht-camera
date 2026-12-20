@@ -42,7 +42,7 @@ cloudflared tunnel run --url https://127.0.0.1:8443 --no-tls-verify mhtcam
 **Mac မှာ အမြဲ run (domain မပြောင်း၊ boot မှာ အလိုလိုစ) — အကြံပြုတဲ့ နည်း**
 
 ```bash
-./deploy/setup-mac-tunnel.sh cam.example.com
+./deploy/setup-mac-tunnel.sh          # default domain: mhtcamera.callmekoko.cv
 ```
 
 `cloudflared login` → tunnel ဖန်တီး → DNS route → `config.yml` → launchd (server + tunnel + caffeinate)
@@ -67,10 +67,10 @@ cloudflared tunnel run --url https://127.0.0.1:8443 --no-tls-verify mhtcam
 > URL ဖွင့် → "Google နဲ့ ဝင်မယ်" → admin Gmail ရွေး → `/viewer`။ စာရင်းမပါတဲ့ Gmail ကို 403 နဲ့ ငြင်းတယ်။
 >
 > လိုအပ်ချက် — Firebase Console → Authentication → **Settings → Authorized domains** မှာ
-> `cam.example.com` ထည့်ထားပါ (localhost နဲ့ `*.web.app` တို့က default ပါပြီးသား)။
+> `mhtcamera.callmekoko.cv` ထည့်ထားပါ (localhost နဲ့ `*.web.app` တို့က default ပါပြီးသား)။
 > Sign-in method မှာ **Google** provider enable ဖြစ်ထားရမယ်။
 > Admin အသစ်ထည့်ချင်ရင် `firebase.json` ရဲ့ `"admins": [...]` မှာ Gmail ထည့်ပြီး server ကို ပြန် restart လုပ်ပါ
-> (`./deploy/setup-mac-tunnel.sh cam.example.com` ပြန်ပတ်လို့ရတယ်)။
+> (`./deploy/setup-mac-tunnel.sh` ပြန်ပတ်လို့ရတယ်)။
 
 quick tunnel (`./tunnel.sh`) ကတော့ စမ်းဖို့ပဲ — URL က run တိုင်း ပြောင်းတယ်၊ terminal ပိတ်ရင် ပျက်တယ်။
 
@@ -138,7 +138,7 @@ Tailscale က HTTPS cert လိုရင် `tailscale cert` သုံးနိ�
 2. **Google 2FA ဖွင့်ထားပါ** — `firebase.json` ရှိရင် viewer က Google login (admins list) ကို  
    သုံးတယ်။ Firebase Console → Authentication → Sign-in method → Google ကို enable လုပ်ပါ။
 3. **Firebase admin Gmail** — `firebase.json` ရဲ့ `admins` စာရင်းကပဲ တံခါးခံတယ် (Google sign-in,
-   email verify ဖြစ်ရမယ်)။ `cam.example.com` ကို Firebase **Authorized domains** ထဲ ထည့်ပါ။
+   email verify ဖြစ်ရမယ်)။ `mhtcamera.callmekoko.cv` ကို Firebase **Authorized domains** ထဲ ထည့်ပါ။
    Cloudflare Access ထပ်ချင်ရင်လည်း Zero Trust → Access → Application နဲ့ ထပ်ခံနိုင်တယ် (မလိုဘူး)။
 4. **Router မှာ 8443 ကို port-forward မလုပ်ပါနဲ့** — tunnel/VPN နည်းလမ်းတွေက  
    အပြင်ကို port မဖွင့်ဘဲ အလုပ်လုပ်တယ်။ port-forward လုပ်ရင် ဖုန်း upload link အတွက်သာ  
