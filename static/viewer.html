@@ -888,13 +888,21 @@ section h2 span{font-size:11.5px;color:var(--faint);font-weight:600;letter-spaci
     cctvCount.textContent = cams.length
       ? '(' + cams.length + ' camera · ' + found.length + ' device)'
       : (found.length ? '(' + found.length + ' device)' : '');
-    var sig = JSON.stringify(cams.map(function (c) { return [c.ip, c.added, c.vendor, c.title]; }));
+    var sig = JSON.stringify(cams.map(function (c) { return [c.ip, c.added, c.vendor, c.title]; })) +
+      '#' + (scan.at || 0) + '#' + (scan.hint || '');
     if (sig === cctvSig) return;
     cctvSig = sig;
 
     var html = '';
     if (!found.length) {
-      cctvList.innerHTML = '<div class="rempty">device မတွေ့ပါ — server က WiFi ချိတ်ထားတဲ့ Mac ပေါ်မှာ run နေသလား စစ်ပါ</div>';
+      var dg = scan.diag || {};
+      var dline = 'Mac ' + esc(dg.ip || '?') + ' · gateway ' + esc(dg.gateway || '?') +
+        '<br>ping ' + (dg.alive || 0) + ' · arp ' + (dg.arp || 0) + ' · udp ' + (dg.udp || 0) +
+        ' · onvif ' + (dg.onvif || 0) + ' · tcp ' + (dg.tcp || 0);
+      cctvList.innerHTML = '<div class="rempty">device မတွေ့ပါ<small style="display:block;margin-top:6px">' +
+        dline + '</small>' +
+        (scan.hint ? '<small style="display:block;margin-top:6px;color:#8a5a00">' + esc(scan.hint) + '</small>' : '') +
+        '</div>';
       return;
     }
     cams.forEach(function (c) {
@@ -915,6 +923,9 @@ section h2 span{font-size:11.5px;color:var(--faint);font-weight:600;letter-spaci
       }
       html += '</div>';
     });
+    if (!cams.length && scan.hint) {
+      html += '<div class="rempty" style="padding:4px 0;color:#8a5a00">' + esc(scan.hint) + '</div>';
+    }
     cctvList.innerHTML = html;
     Array.prototype.forEach.call(cctvList.querySelectorAll('.cadd'), function (b) {
       b.addEventListener('click', async function () {

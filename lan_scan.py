@@ -169,14 +169,75 @@ def ping_sweep(hosts, workers=64, timeout_ms=900):
 
 
 def read_arp():
-    """ip -> (mac, iface) from the OS ARP cache (`arp -an`)."""
+    """ip -> mac from the OS ARP cache (`arp -an`).
+
+    macOS prints MACs without zero padding ("? (192.168.2.1) at 0:1b:63:4c:5d:6e
+    on en0 ifscope [ethernet]"), Linux pads them to 17 chars — accept both and
+    normalise so the vendor lookup still works.
+    """
     out = _run(["arp", "-an"])
     table = {}
     for line in out.splitlines():
-        m = re.search(r"\((\d+\.\d+\.\d+\.\d+)\)\s+at\s+([0-9a-fA-F:]{17})", line)
+        m = re.search(r"\((\d+\.\d+\.\d+\.\d+)\)\s+at\s+([0-9a-fA-F]{1,2}(?::[0-9a-fA-F]{1,2}){5})",
+                      line)
         if m:
-            table[m.group(1)] = m.group(2).lower()
+            mac = ":".join(p.zfill(2) for p in m.group(2).lower().split(":"))
+            table[m.group(1)] = mac
     return table
+
+
+def default_gateway():
+    out = _run(["route", "-n", "get", "default"])
+    m = re.search(r"gateway:\s*(\d+\.\d+\.\d+\.\d+)", out)
+    if m:
+        return m.group(1)
+    out = _run(["sh", "-c", "ip route show default 2>/dev/null"])
+    m = re.search(r"default via (\d+\.\d+\.\d+\.\d+)", out)
+    return m.group(1) if m else ""
+
+
+def udp_arp_sweep(hosts, port=9, rounds=3, wait=0.35):
+    """Populate the ARP cache with one UDP datagram per host, then read it.
+
+    This finds live hosts even when ICMP is blocked or `ping` is not allowed to
+    talk to the local network (macOS Local Network privacy), and needs no root.
+    Sending in a few rounds avoids overflowing the kernel's ARP hold queue.
+    """
+    try:
+        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        s.setblocking(False)
+    except OSError:
+        return {}
+    try:
+        for _ in range(max(1, rounds)):
+            for h in hosts:
+                try:
+                    s.sendto(b"\x00", (h, port))
+                except OSError:
+                    pass
+            time.sleep(wait)
+    finally:
+        try:
+            s.close()
+        except OSError:
+            pass
+    time.sleep(max(0.0, wait))
+    return read_arp()
+
+
+def tcp_sweep(hosts, ports=(554, 80, 8000, 34567), timeout=0.3, workers=128):
+    """ip -> [open ports] with plain TCP connects (no ICMP, no root)."""
+    found = {}
+    with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as ex:
+        futs = {ex.submit(scan_ports, h, list(ports), timeout): h for h in hosts}
+        for f in concurrent.futures.as_completed(futs):
+            try:
+                open_ports = f.result()
+            except Exception:
+                open_ports = []
+            if open_ports:
+                found[futs[f]] = open_ports
+    return found
 
 
 def vendor_of(mac):

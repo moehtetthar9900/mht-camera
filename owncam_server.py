@@ -112,7 +112,7 @@ TOKEN = ""                # set in main()
 CCTV = {}                 # did -> {"id","ip","name","vendor","url","urls":[...]}
 CAMS = {}                 # did -> RtspCam worker
 SCAN = {"running": False, "stage": "", "progress": 0, "found": [], "error": "",
-        "at": 0.0, "subnet": "", "count": 0}
+        "at": 0.0, "subnet": "", "count": 0, "diag": {}, "hint": ""}
 
 
 # --------------------------------------------------------------------------
@@ -1200,7 +1200,8 @@ def start_scan():
     if SCAN["running"]:
         return False
     SCAN.update({"running": True, "stage": "စတင်နေသည်…", "progress": 0,
-                 "found": [], "error": "", "at": 0.0, "subnet": "", "count": 0})
+                 "found": [], "error": "", "at": 0.0, "subnet": "", "count": 0,
+                 "diag": {}, "hint": ""})
     threading.Thread(target=_scan_thread, daemon=True).start()
     return True
 
@@ -1220,19 +1221,51 @@ def _scan_thread():
                 "အိမ် WiFi ချိတ်ထားတဲ့ Mac ပေါ်မှာ server ကို run ပါ (သို့) OWN_SUBNET=192.168.1.0/24 ပေးပါ" % ip)
         prefix = 24
         SCAN["subnet"] = "%s/%d" % (ip, prefix)
+        prefix3 = ".".join(ip.split(".")[:3]) + "."
+        gw = lan_scan.default_gateway()
+        diag = {"iface": iface or "", "ip": ip, "gateway": gw,
+                "alive": 0, "arp": 0, "udp": 0, "onvif": 0, "tcp": 0}
+        SCAN["diag"] = diag
         hosts = lan_scan.subnet_hosts(ip, prefix)
+
         SCAN["stage"] = "ping sweep — %d host" % len(hosts)
         alive = lan_scan.ping_sweep(hosts)
-        arp = lan_scan.read_arp()
-        prefix3 = ".".join(ip.split(".")[:3]) + "."
-        cand = sorted({h for h in (set(alive) | {k for k in arp if k.startswith(prefix3)})})
+        diag["alive"] = len(alive)
+
+        arp = {k: v for k, v in lan_scan.read_arp().items() if k.startswith(prefix3)}
+        if len(arp) < 2:
+            # ICMP may be blocked — or macOS Local Network privacy stopped ping.
+            # One UDP datagram per host fills the ARP cache without needing root.
+            SCAN["stage"] = "ARP sweep (UDP)"
+            try:
+                arp2 = lan_scan.udp_arp_sweep(hosts)
+                in_sub = {k: v for k, v in arp2.items() if k.startswith(prefix3)}
+                diag["udp"] = len(in_sub)
+                arp.update(in_sub)
+            except Exception:
+                pass
+        diag["arp"] = len(arp)
+
+        cand = sorted(set(alive) | set(arp.keys()))
         onvif = {}
         try:
             SCAN["stage"] = "ONVIF discovery"
             onvif = lan_scan.onvif_discover(2.0)
         except Exception:
             onvif = {}
+        diag["onvif"] = len(onvif)
         cand = sorted(set(cand) | set(onvif.keys()))
+
+        if not cand:
+            # Still nothing: plain TCP connect on camera-ish ports (no ICMP / ARP).
+            SCAN["stage"] = "TCP probe — port 554/80/8000/34567"
+            try:
+                hits = lan_scan.tcp_sweep(hosts)
+                diag["tcp"] = len(hits)
+                cand = sorted(hits.keys())
+            except Exception:
+                pass
+
         SCAN["stage"] = "port scan — device %d ခု" % len(cand)
         found = []
         for i, h in enumerate(cand):
@@ -1257,6 +1290,25 @@ def _scan_thread():
         SCAN["progress"] = 100
         SCAN["at"] = time.time()
         SCAN["stage"] = "ပြီးပါပြီ — device %d ခု" % len(found)
+
+        cams = [r for r in found if r["is_cam"]]
+        if not found:
+            if not diag["alive"] and not diag["arp"] and not diag["tcp"]:
+                SCAN["hint"] = (
+                    "ဒီ Mac ကနေ WiFi ပေါ်က device တစ်ခုမှ မမြင်ရပါ — Mac ကို Local Network permission "
+                    "ပေးပါ (System Settings → Privacy & Security → Local Network → Terminal / python3 ON)၊ "
+                    "WiFi ချိတ်ထားလား စစ်ပါ (Mac IP %s · gateway %s)" % (ip, gw or "?"))
+            else:
+                SCAN["hint"] = (
+                    "device %d ခု တွေ့ပေမယ့် camera မပါပါ — camera က တခြား WiFi/subnet (ဥပမာ 192.168.1.x) "
+                    "ပေါ်မှာ ဖြစ်နိုင်တယ်။ camera ကို ဒီ WiFi ပေါ် ချိတ်ပါ (သို့) camera IP ကို router "
+                    "subnet (%sx) ထဲ ပြောင်းပါ" % (len(found), prefix3))
+        elif not cams:
+            SCAN["hint"] = (
+                "device %d ခု တွေ့ပေမယ့် IP camera မပါပါ — camera က WiFi မချိတ်ရသေးဘူး (သို့) "
+                "တခြား subnet ပေါ်မှာ ဖြစ်နိုင်တယ်။ camera ကို ဒီ WiFi ပေါ် ချိတ်ပါ၊ ပြီးရင် ပြန်စကင်ပါ" % len(found))
+        else:
+            SCAN["hint"] = ""
         log_event("scan", SCAN["subnet"], "%d devices" % len(found))
     except Exception as e:
         SCAN["error"] = str(e)
