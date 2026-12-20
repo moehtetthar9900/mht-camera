@@ -919,7 +919,7 @@ section h2 span{font-size:11.5px;color:var(--faint);font-weight:600;letter-spaci
         html += '<span class="tag added">ချိတ်ပြီး</span>';
       } else {
         html += '<input class="cu" placeholder="user" value="admin" autocomplete="off">' +
-          '<input class="cp" placeholder="pass" type="password" autocomplete="off">' +
+          '<input class="cp" placeholder="pass (admin / 123456)" type="password" autocomplete="off">' +
           '<button class="btn primary cadd" type="button">ချိတ်မယ်</button>';
       }
       html += '</div>';
@@ -1013,15 +1013,17 @@ section h2 span{font-size:11.5px;color:var(--faint);font-weight:600;letter-spaci
     renderRooms(all);
     var vis = filterCams(all);
     var sig = roomFilter + '|' + JSON.stringify(vis.map(function (c) {
-      return [c.id, c.online, c.frames, c.error, c.url, c.name, c.room, c.quality];
+      return [c.id, c.online, c.frames, c.error, c.url, c.name, c.room, c.quality, c.wait || 0, c.user || ''];
     }));
     if (sig === addedSig) return;
+    // user is typing a name/password — don't wipe the form out from under them
+    if (cctvAdded.querySelector && cctvAdded.querySelector('.ceditbox.show')) return;
     addedSig = sig;
     if (!vis.length) { cctvAdded.innerHTML = ''; return; }
     cctvAdded.innerHTML = vis.map(function (c) {
       var st = c.online
         ? '<span class="tag cam">LIVE · ' + c.frames + ' frame</span>'
-        : '<span class="tag">ချိတ်နေသည်…</span>';
+        : (c.wait ? '<span class="tag">' + c.wait + 's စောင့်</span>' : '<span class="tag">ချိတ်နေသည်…</span>');
       var q = c.quality === 'sub' ? 'SD' : 'HD';
       return '<div class="camrow" data-id="' + esc(c.id) + '">' +
         '<span class="cip">' + esc(c.name || c.ip) + '</span>' + st +
@@ -1031,12 +1033,18 @@ section h2 span{font-size:11.5px;color:var(--faint);font-weight:600;letter-spaci
         '<button class="btn mini cq' + (c.quality === 'sub' ? ' on' : '') + '" type="button" ' +
           'title="HD (main stream) ↔ SD (sub stream — ပေါ့ပါး)">' + q + '</button>' +
         '<button class="btn mini crestart" type="button" title="ပြန်ချိတ်မယ်">⟳</button>' +
+        '<button class="btn mini ckey" type="button" title="user / password ပြန်ထည့်မယ်">PW</button>' +
         '<button class="btn mini cedit" type="button" title="နာမည် / အခန်း ပြင်ရန်">✎</button>' +
         '<button class="btn mini danger cdel" type="button" title="ဖျက်မယ်">✕</button>' +
         '<div class="ceditbox">' +
           '<input class="cname" placeholder="နာမည် (ဥပမာ Gate)" value="' + esc(c.name || '') + '" autocomplete="off">' +
           '<input class="croom" placeholder="အခန်း / နေရာ (ဥပမာ ရှေ့ခန်း)" value="' + esc(c.room || '') + '" autocomplete="off">' +
           '<button class="btn primary csave" type="button">သိမ်းမယ်</button>' +
+        '</div>' +
+        '<div class="ceditbox ckeybox">' +
+          '<input class="ckuser" placeholder="user" value="' + esc(c.user || 'admin') + '" autocomplete="off">' +
+          '<input class="ckpass" placeholder="password" type="password" autocomplete="off">' +
+          '<button class="btn primary cksave" type="button">ချိတ်မယ်</button>' +
         '</div></div>';
     }).join('');
     Array.prototype.forEach.call(cctvAdded.querySelectorAll('.cview'), function (b) {
@@ -1071,10 +1079,41 @@ section h2 span{font-size:11.5px;color:var(--faint);font-weight:600;letter-spaci
         var id = b.closest('.camrow').getAttribute('data-id');
         b.disabled = true;
         try {
-          await fetch('/cctv/restart?id=' + encodeURIComponent(id), { method: 'POST', cache: 'no-store' });
+          var r = await fetch('/cctv/restart?id=' + encodeURIComponent(id), { method: 'POST', cache: 'no-store' });
+          var d = await r.json();
+          if (!d.ok) cmsg('<span class="bad">' + esc(d.error || 'ပြန်မချိတ်နိုင်ပါ') + '</span>');
         } catch (e) {}
         addedSig = ''; wallIds = '';
         pollCctv();
+      });
+    });
+    Array.prototype.forEach.call(cctvAdded.querySelectorAll('.ckey'), function (b) {
+      b.addEventListener('click', function () {
+        var box = b.closest('.camrow').querySelector('.ckeybox');
+        box.classList.toggle('show');
+        if (box.classList.contains('show')) box.querySelector('.ckpass').focus();
+      });
+    });
+    Array.prototype.forEach.call(cctvAdded.querySelectorAll('.cksave'), function (b) {
+      b.addEventListener('click', async function () {
+        var row = b.closest('.camrow');
+        var id = row.getAttribute('data-id');
+        var u = row.querySelector('.ckuser').value.trim();
+        var p = row.querySelector('.ckpass').value;
+        b.disabled = true; b.textContent = 'ချိတ်နေသည်…';
+        try {
+          var r = await fetch('/cctv/creds?id=' + encodeURIComponent(id) +
+            '&user=' + encodeURIComponent(u) + '&pass=' + encodeURIComponent(p),
+            { method: 'POST', cache: 'no-store' });
+          var d = await r.json();
+          if (!d.ok) throw new Error(d.error || ('HTTP ' + r.status));
+          cmsg('<span class="ok">● ' + esc(u || 'admin') + ' နဲ့ ပြန်စမ်းနေသည် — stream ရလာရင် tile ပေါ်လာမယ်</span>');
+          addedSig = ''; wallIds = '';
+          pollCctv();
+        } catch (e) {
+          cmsg('<span class="bad">မချိတ်နိုင်ပါ: ' + esc(e.message || e) + '</span>');
+          b.disabled = false; b.textContent = 'ချိတ်မယ်';
+        }
       });
     });
     Array.prototype.forEach.call(cctvAdded.querySelectorAll('.cedit'), function (b) {
@@ -1177,7 +1216,13 @@ section h2 span{font-size:11.5px;color:var(--faint);font-weight:600;letter-spaci
     }
     cams.forEach(function (c) {
       var t = wallTiles[c.id];
-      if (t) t.classList.toggle('off', !c.online);
+      if (!t) return;
+      t.classList.toggle('off', !c.online);
+      var m = t.querySelector('.wmsg');
+      if (m && !c.online) {
+        var why = (c.error || '').split(' — ')[0].split(' · ')[0];
+        if (why) m.textContent = why;
+      }
     });
     updateWallLive();
   }

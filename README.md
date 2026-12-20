@@ -121,6 +121,15 @@ Cloudflare header (`CF-Connecting-IP`) ကို `_client_ip()` က ဖတ်ပ
 | **endpoint အသစ်** | `POST /cctv/quality?id=&q=main|sub`, `POST /cctv/restart?id=` (login လို) |
 | **`start.sh`** | python3/ffmpeg ရှိမရှိစစ်ပြီး run — `./start.sh --port 9443` စသဖြင့် option ပေးလို့ရ |
 
+### v7 — login guard (401 / 403) · PW (password ပြန်ထည့်)
+
+| အသစ် | အသေးစိတ် |
+|---|---|
+| **401 / 403 ခွဲပြီး ရပ်** | ffmpeg ရဲ့ error ကို `401` (password မှား) / `403` (account lock) / `404` (path မှား) / `net` (မချိတ်ရ) ဆိုပြီး ခွဲပြီး row မှာ မြန်မာလို ပြ။ **401/403 ဆိုရင် နောက်ထပ် URL တွေကို မစမ်းတော့ဘဲ worker ရပ်တယ်** — အရင် version က candidate URL ၁၀ ခုကို စက္ကန့်ပိုင်းအတွင်း အလှည့်ကျ စမ်းလို့ Dahua က "5 failed login → account lock / IP blacklist" ဖြစ်သွားတယ် (အဲ့ဒါက 403) |
+| **cool-down** | 401 တစ်ခါဆို ၆၀ စက္ကန့်၊ 403 ဆို ၅ မိနစ်၊ ၁၀ မိနစ်အတွင်း ၃ ကြိမ်မှားရင် ၅ မိနစ် အတင်းစောင့်ခိုင်းတယ်။ စောင့်နေစဉ် ⟳ / PW နှိပ်ရင် "စောင့်နေဆဲ — N စက္ကန့်" ဆိုပြီး ငြင်းတယ် → camera ကို ထပ်မနှောက်ဘူး |
+| **PW — user/pass ပြန်ထည့်** | ချိတ်ပြီးသား camera row မှာ **PW** ခလုတ် → user/pass အသစ်ထည့် → `POST /cctv/creds?id=&user=&pass=` → URL တွေ အသစ်ပြန်ဆောက်ပြီး ချိတ် (အရင် ✕ ဖျက်ပြီး ပြန်ထည့်ရတာမလိုတော့) |
+| **wall tile မှာ အကြောင်းပြချက်** | offline tile က `stream မလာသေးပါ` အစား `password မှားနေတယ်` / `camera က account lock လုပ်ထားတယ်` ဆိုပြီး တိုက်ရိုက်ပြ |
+
 ### MacBook မှာ အမြဲ run + ကိုယ်ပိုင် domain (auto start)
 
 `./tunnel.sh` က **စမ်းဖို့** ပဲ — URL က run တိုင်း ပြောင်း၊ terminal ပိတ်ရင် ပျက်တယ်။
@@ -451,6 +460,8 @@ Browser မှာ `https://127.0.0.1:8443/viewer` ဖွင့်ပါ → cert
 | နှေးတယ် / data များတယ် | ဖုန်း camera ဆိုရင် Quality ကို 320×240၊ FPS 2 သို့ 3 ပြောင်းပါ · CCTV ဆိုရင် row က **SD** ခလုတ်နှိပ်ပါ (sub stream) |
 | `ffmpeg မရှိပါ` | `brew install ffmpeg` (macOS) / `sudo apt install ffmpeg` (Linux) → server ကို ပြန် run |
 | camera row က `stream မရပါ` | ① IP မှန်လား (`ping 192.168.1.64`) ② user/pass မှန်လား (Hikvision/Dahua က default `admin` + device password) ③ HTTP port မဟုတ်ဘဲ RTSP port 554 ဖွင့်ထားလား ④ camera ရဲ့ RTSP ကို enable လုပ်ထားလား (Hikvision: Network → Advanced → Integration Protocol) ⑤ **⟳** နှိပ်ပြီး ပြန်စမ်း |
+| row မှာ **`password မှားနေတယ် · 401`** | Camera က user/pass ကို လက်မခံဘူး။ **တစ်ခါတည်း စမ်းပြီး ရပ်ထားပြီ** (အလိုလို ထပ်မစမ်းဘူး) → password မှန်အောင် ရှာပြီး row က **PW** နဲ့ တစ်ကြိမ်တည်း ထည့်ပါ။ Dahua default: `admin` / `admin`, `admin` / `123456`, `admin` / `admin123`, `admin` / `12345` — **တစ်ခုချင်း** စမ်းပါ၊ ၅ ကြိမ်မှားရင် camera က lock လုပ်တယ်။ သေချာဆုံးနည်း — browser မှာ `http://192.168.2.10` ဖွင့်ပြီး login စမ်းကြည့် (Dahua page က "Invalid password" / "Account locked" ဆိုပြီး တိတိကျကျပြတယ်) · camera အောက်ခြေ/ဘေးက sticker မှာလည်း password ရှိတတ်တယ် |
+| row မှာ **`camera က account lock လုပ်ထားတယ် · 403`** | မှားတဲ့ password ကို ခဏအတွင်း များစွာ ပို့ထားလို့ Dahua/Hikvision က Mac ရဲ့ IP ကို blacklist လုပ်ထားတာ။ **ဒီ Mac ကနေ ၅–၁၀ မိနစ် ဘာမှ မစမ်းပါနဲ့** (browser ကနေ login စမ်းတာလည်း မလုပ်ပါနဲ့) → ပြီးမှ password မှန်တာကို **PW** နဲ့ **တစ်ကြိမ်တည်း** ထည့်ပါ။ lock မပျက်သေးရင် 403 ထပ်လာမယ် — နောက်ထပ် ၁၀ မိနစ်စောင့်ပါ |
 | `server က WiFi/LAN ပေါ်မှာ မရှိပါ` | VPS/cloud server ပေါ်မှာ run နေလို့ — အဲ့ဒါက public IP ဖြစ်လို့ scan မလုပ်အောင် ကာထားတယ်။ အိမ် WiFi ချိတ်ထားတဲ့ Mac ပေါ်မှာ run ပါ (VPS ကနေ စမ်းချင်ရင် `deploy/README-remote.md` နည်းလမ်း ၂/၃) |
 | camera တွေ့ပေမယ့် ချိတ်မရ | port scan က 554 မမြင်ရင် (router/AP isolation) — Mac နဲ့ camera တူညီတဲ့ WiFi/SSID ပေါ်မှာ ရှိမရှိ စစ်ပါ။ Guest WiFi မှာ client isolation ဖွင့်ထားတတ်တယ် |
 | scan မှာ **device 0 ခု** | ကတ်ထဲက စာကြောင်းကို ကြည့်ပါ — `ping 0 · arp 0 · udp 0 · tcp 0` ဆိုရင် server ကို **Terminal window ထဲမှာ မပေးရသေးတာ** (macOS 15+ က launchd agent ကို Local Network permission မပေးလို့): `./deploy/setup-mac-tunnel.sh` ပြန် run → "MHT Camera server" Terminal window ပွင့်လာမယ် → အဲ့ဒါနဲ့ scan ပြန်လုပ် · `python3 lan_scan.py` (Terminal ကနေ) run ရင် device 49 ခု/ camera 12 ခု မြင်ရမယ် · `ping`/`arp` က 0 မဟုတ်ဘဲ camera မပါရင် camera က တခြား WiFi/subnet ပေါ်မှာ |

@@ -780,6 +780,95 @@ def jpeg_size(buf):
 
 
 # --------------------------------------------------------------------------
+# Login guard — a wrong password must never turn into an account lockout.
+#
+# Dahua / Hikvision lock the account (and blacklist the Mac's IP) after ~5
+# failed logins. The old worker walked its 10 candidate URLs in 10 seconds,
+# i.e. 10 failed logins per camera per round — that is what turned a simple
+# 401 (wrong password) into a 403 (access denied) after a few seconds.
+# Now: one attempt per credential, stop on 401/403, then cool down.
+# --------------------------------------------------------------------------
+AUTH_FAILS = {}            # did -> [timestamps of 401/403]
+AUTH_LOCK = {}             # did -> {"until": ts, "code": "401"|"403"}
+AUTH_WINDOW = 600.0        # failures older than this are forgotten
+AUTH_MAX_TRIES = 3         # wrong tries allowed inside AUTH_WINDOW
+AUTH_WAIT_401 = 60.0       # cool-down after "wrong password"
+AUTH_WAIT_403 = 300.0      # cool-down after "access denied / locked"
+
+AUTH_TEXT = {
+    "401": "password မှားနေတယ် (user/pass စစ်ပါ)",
+    "403": "camera က account lock လုပ်ထားတယ်",
+    "404": "stream path မမှန်ပါ",
+    "net": "camera နဲ့ မချိတ်နိုင်ပါ — WiFi / IP စစ်ပါ",
+    "empty": "stream မရပါ — path / user / password စစ်ပါ",
+}
+
+
+def auth_kind(text):
+    """Classify ffmpeg's stderr into 401 / 403 / 404 / net / ''."""
+    t = (text or "").lower()
+    if re.search(r"\b401\b|unauthori[sz]ed|authorization failed|auth(entication)? failed", t):
+        return "401"
+    if re.search(r"\b403\b|forbidden|access denied|permission denied", t):
+        return "403"
+    if re.search(r"\b404\b|not found|stream not found|no such", t):
+        return "404"
+    if re.search(r"refused|unreachable|no route|timed out|timeout|network is down|"
+                 r"failed to resolve", t):
+        return "net"
+    return ""
+
+
+def auth_left(did):
+    """Seconds the camera is still cooling down (0 = ready to try)."""
+    g = AUTH_LOCK.get(did)
+    if not g:
+        return 0
+    left = int(g["until"] - time.time())
+    if left <= 0:
+        AUTH_LOCK.pop(did, None)
+        return 0
+    return left
+
+
+def auth_note_fail(did, code):
+    """Record one failed login and start the cool-down."""
+    now = time.time()
+    lst = [t for t in AUTH_FAILS.get(did, []) if now - t < AUTH_WINDOW]
+    lst.append(now)
+    AUTH_FAILS[did] = lst
+    wait = AUTH_WAIT_403 if code == "403" else AUTH_WAIT_401
+    if len(lst) >= AUTH_MAX_TRIES:
+        wait = max(wait, AUTH_WAIT_403)      # too many tries — force a real pause
+    AUTH_LOCK[did] = {"until": now + wait, "code": code}
+    return wait
+
+
+def auth_gate(did, fresh_creds=False):
+    """May we try to log in right now? -> (ok, seconds_left)
+
+    fresh_creds=True means the user just typed a user/password: that earns one
+    more try, unless the camera already got AUTH_MAX_TRIES wrong ones.
+    """
+    now = time.time()
+    lst = [t for t in AUTH_FAILS.get(did, []) if now - t < AUTH_WINDOW]
+    AUTH_FAILS[did] = lst
+    left = auth_left(did)
+    if fresh_creds:
+        if len(lst) >= AUTH_MAX_TRIES:
+            return False, left or int(AUTH_WAIT_401)
+        return True, 0
+    if left:
+        return False, left
+    return True, 0
+
+
+def auth_reset(did):
+    AUTH_FAILS.pop(did, None)
+    AUTH_LOCK.pop(did, None)
+
+
+# --------------------------------------------------------------------------
 # RTSP camera worker — ffmpeg pulls the stream, we keep JPEG frames in RAM
 # --------------------------------------------------------------------------
 class RtspCam:
@@ -803,6 +892,7 @@ class RtspCam:
         self.frames_ok = 0
         self.last_motion = 0.0
         self.working_url = ""
+        self.auth_code = ""        # "401" / "403" — last login error, if any
 
     # -- lifecycle --------------------------------------------------------
     def start(self):
@@ -834,12 +924,21 @@ class RtspCam:
                 self.err = "URL မရှိပါ"
                 return
             url = self.urls[self.idx % len(self.urls)]
+            self.auth_code = ""
             ok = self._once(url)
             if self.stop_evt.is_set():
                 break
             if ok:
                 backoff = 1.0
                 self.working_url = url
+                if self.frames_ok:
+                    auth_reset(self.did)      # the password is right after all
+            elif self.auth_code in ("401", "403"):
+                # One wrong password is enough information: stop here instead of
+                # walking every candidate URL, which would lock the account.
+                auth_note_fail(self.did, self.auth_code)
+                self.err = AUTH_TEXT[self.auth_code] + " · " + self.auth_code
+                return
             else:
                 time.sleep(backoff)
                 backoff = min(10.0, backoff * 1.7)
@@ -967,8 +1066,17 @@ class RtspCam:
                 p.stderr.close()
             except Exception:
                 pass
-        if got[0] == 0 and not self.err:
-            self.err = "stream မရပါ (path/username/password စစ်ပါ)"
+            try:
+                te.join(timeout=1.5)
+            except Exception:
+                pass
+        if got[0] == 0:
+            code = auth_kind(self.err)
+            self.auth_code = code
+            if code:
+                self.err = AUTH_TEXT.get(code, self.err) + " · " + code
+            elif not self.err:
+                self.err = AUTH_TEXT["empty"]
         return got[0] > 0
 
 
@@ -1170,14 +1278,24 @@ def cctv_list():
     for did, c in list(CCTV.items()):
         cam = CAMS.get(did)
         d = DEVICES.get(did) or {}
+        err = cam.err if cam else ""
+        left = auth_left(did)
+        running = bool(cam and cam.alive())
+        if left and not running:
+            code = (AUTH_LOCK.get(did) or {}).get("code", "401")
+            err = "%s — %d စက္ကန့်စောင့်ပါ" % (AUTH_TEXT.get(code, code), left)
+        elif not running and cam is not None and cam.auth_code:
+            err = "⟳ နှိပ်ပြီး password မှန်အောင် ပြန်ထည့်ပါ — " + AUTH_TEXT.get(cam.auth_code, "")
         out.append({
             "id": did, "ip": c["ip"], "name": c["name"], "vendor": c["vendor"],
             "room": c.get("room", ""),
             "quality": c.get("quality", "main"),
             "url": mask_url(c["url"]), "user": c.get("user", ""),
-            "online": (now - d.get("last", 0)) < DEVICE_STALE_SEC,
+            "online": ((now - d.get("last", 0)) < DEVICE_STALE_SEC and bool(cam and cam.frames_ok)),
             "frames": cam.frames_ok if cam else 0,
-            "error": cam.err if cam else "",
+            "error": err,
+            "auth": (cam.auth_code if cam else "") or "",
+            "wait": left,
             "working": bool(cam and cam.working_url),
         })
     return out
@@ -1610,7 +1728,7 @@ class Handler(BaseHTTPRequestHandler):
             return self._handle_control(path, qs)
 
         if path in ("/cctv/scan", "/cctv/add", "/cctv/remove", "/cctv/test", "/cctv/rename",
-                    "/cctv/quality", "/cctv/restart"):
+                    "/cctv/quality", "/cctv/restart", "/cctv/creds"):
             if not self._authorized():
                 return self._send(403, "forbidden", "text/plain")
             return self._handle_cctv(path, qs)
@@ -1791,6 +1909,11 @@ class Handler(BaseHTTPRequestHandler):
             url, sub = q("url"), q("path")
             vendor, name, room = q("vendor"), q("name"), q("room")
             quality = "sub" if q("quality") == "sub" else "main"
+            ok, left = auth_gate(cctv_id(ip), fresh_creds=True)
+            if not ok:
+                return self._json({"ok": False, "wait": left,
+                                   "error": "စမ်းပြီး %d ကြိမ်မှားနေပြီ — %d စက္ကန့်စောင့်ပြီးမှ ပြန်စမ်းပါ "
+                                            "(မဟုတ်ရင် camera က account ကို lock လုပ်လိမ့်မယ်)" % (AUTH_MAX_TRIES, left)}, 429)
             if url:
                 if not re.match(r"^(rtsps?|https?)://", url, re.I):
                     return self._json({"ok": False, "error": "rtsp:// နဲ့ စရမယ်"}, 400)
@@ -1804,6 +1927,28 @@ class Handler(BaseHTTPRequestHandler):
                            user=user, url=url or urls[0], room=room, quality=quality)
             return self._json({"ok": True, "id": did, "trying": len(urls),
                                "url": mask_url(url or urls[0])})
+
+        if path == "/cctv/creds":
+            # user typed a new user/password for a camera that is already added
+            did = q("id")
+            c = CCTV.get(did)
+            if not c:
+                ip = q("ip")
+                c = CCTV.get(cctv_id(ip)) if ip else None
+                did = cctv_id(ip) if (ip and c) else did
+            if not c:
+                return self._json({"ok": False, "error": "မတွေ့ပါ"}, 404)
+            user, pwd = q("user"), q("pass")
+            ok, left = auth_gate(did, fresh_creds=True)
+            if not ok:
+                return self._json({"ok": False, "wait": left,
+                                   "error": "စမ်းပြီး %d ကြိမ်မှားနေပြီ — %d စက္ကန့်စောင့်ပြီးမှ ပြန်စမ်းပါ" % (AUTH_MAX_TRIES, left)}, 429)
+            quality = c.get("quality", "main")
+            urls = rtsp_candidates(c["ip"], user, pwd, c.get("vendor", ""), quality=quality)
+            add_cctv(c["ip"], c["name"], c.get("vendor", ""), urls, save=True,
+                     user=user, url="", room=c.get("room", ""), quality=quality)
+            return self._json({"ok": True, "id": did, "trying": len(urls),
+                               "url": mask_url(urls[0])})
 
         if path == "/cctv/rename":
             did = q("id")
@@ -1822,6 +1967,10 @@ class Handler(BaseHTTPRequestHandler):
             did = q("id")
             if did not in CCTV:
                 return self._json({"ok": False, "error": "မတွေ့ပါ"}, 404)
+            ok, left = auth_gate(did, fresh_creds=False)
+            if not ok:
+                return self._json({"ok": False, "wait": left,
+                                   "error": "စောင့်နေဆဲ — %d စက္ကန့်အကြာမှ ပြန်စမ်းပါ" % left}, 429)
             row = set_quality(did, q("q"))
             return self._json({"ok": bool(row), "cam": row})
 
@@ -1829,6 +1978,10 @@ class Handler(BaseHTTPRequestHandler):
             did = q("id")
             if did not in CCTV:
                 return self._json({"ok": False, "error": "မတွေ့ပါ"}, 404)
+            ok, left = auth_gate(did, fresh_creds=False)
+            if not ok:
+                return self._json({"ok": False, "wait": left,
+                                   "error": "စောင့်နေဆဲ — %d စက္ကန့်အကြာမှ ပြန်စမ်းပါ" % left}, 429)
             row = restart_cctv(did)
             return self._json({"ok": bool(row), "cam": row})
 
