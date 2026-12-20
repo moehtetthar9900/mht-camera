@@ -22,6 +22,7 @@ python3 mhtcam.py                 # https://<your-ip>:8443  (self-signed cert)
 2. Open `https://<your-ip>:8443/` → browser warns about the self-signed cert → *Advanced → Proceed*.
 3. Log in → **Scan WiFi** → the app already sweeps your subnet on boot.
 4. Found cameras appear with a small connect form: `user` (default `admin`), `password`, optional name → **ချိတ်မယ်**.
+   No password? Tick **🔓 လော့ဂ်အင် မလိုဘဲ စမ်းမယ်** (or press the 🔓 button on a scan result) — the app checks whether that camera streams *without* authentication (anonymous RTSP or an open HTTP snapshot/MJPEG URL) and connects straight away if it does.
 5. The camera shows up on the wall. Click a tile for the large view (snapshot, HD/SD, fullscreen, rename, delete).
 
 Requirements: Python 3.9+ (tested on 3.13), `ffmpeg` for RTSP cameras (`brew install ffmpeg`), `openssl` for the
@@ -35,6 +36,7 @@ certificate (built into macOS/Linux; if missing the server falls back to HTTP).
 | **Fingerprint** | HTTP `GET /` (status, `Server`, `<title>`, `WWW-Authenticate` realm) + RTSP `OPTIONS` (status, `Server`). Score-based classification: camera / router / phone / printer / computer. |
 | **Vendors** | OUI table + banners for Hikvision, Dahua, XMEye, Axis, Reolink, Uniview, Vivotek, TP-Link, Espressif, generic Live555. |
 | **Connecting** | ffmpeg pulls RTSP over TCP, scales to max 1280 px wide at 8 fps, encodes MJPEG on stdout. Frames are parsed in-process; only the newest JPEG is kept in RAM. |
+| **No-password cameras** | **🔓 anonymous mode**: probes the camera's candidate RTSP paths with an empty username/password (`DESCRIBE` → `200` means open; `401/403` stops at once) and also tries common open HTTP endpoints (`/snapshot.jpg`, `/image/jpeg.cgi`, `/mjpg/video.mjpg`, `/videostream.cgi`, `/tmpfs/auto.jpg`, …). An open RTSP URL goes through ffmpeg as usual; an open HTTP JPEG/MJPEG endpoint is polled in-process (no ffmpeg). Only cameras that are *configured* to serve without login connect this way — a camera that answers `401/403` is reported as requiring a login and is not touched again. |
 | **Candidate paths** | Vendor-ordered RTSP paths (main and sub stream): Hikvision `/Streaming/Channels/101|102`, Dahua `/cam/realmonitor?channel=1&subtype=0|1`, XMEye `/user=…&password=…&channel=1&stream=0|1.sdp?`, generic `/live/ch0`, `/h264/ch1/main/av_stream`, `/stream1`, `/1`, `/onvif1`, … Wrong path → tries the next one. **401/403 → stops immediately**, never walks passwords into a camera that locks accounts. |
 | **Streaming** | `GET /api/stream/<id>` → `multipart/x-mixed-replace` MJPEG; last frame resent every 5 s so proxies don't time out. `GET /api/snapshot/<id>` → latest JPEG (`?dl=1` downloads). |
 | **State** | Per camera: `connecting` / `live` / `offline` (retrying with backoff) / `auth` (wrong password, 60–300 s cool-down) / `error` (path or ffmpeg problem). |
@@ -62,7 +64,7 @@ python3 mhtcam.py [--port 8443] [--bind 0.0.0.0] [--http] [--password PW]
 | POST | `/api/logout` | Clears the cookie. |
 | GET | `/api/status` | version, ffmpeg/tls flags, subnet, cameras with live state, scan summary, last events. |
 | GET / POST | `/api/scan` | Read scan state (`running`, `stage`, `progress`, `found[]`) / start a scan. |
-| POST | `/api/cams` | Add or replace a camera: `{ip, user, pass, vendor, quality, name, room, path?, url?}`. |
+| POST | `/api/cams` | Add or replace a camera: `{ip, user, pass, vendor, quality, name, room, path?, url?}`. Add `"anonymous": true` to connect without a password (fails with 404 + a message if the camera asks for login). |
 | PATCH | `/api/cams/<id>` | Rename / change room / switch `quality` (`main`↔`sub`, restarts the worker). |
 | DELETE | `/api/cams/<id>` | Stop worker, remove from registry. |
 | POST | `/api/cams/<id>/reconnect` | Restart worker; optional `{user, pass}` updates credentials. |
@@ -96,6 +98,8 @@ data/
 - RTSP over TCP only (UDP-only cameras are rare; most support TCP).
 - One camera per IP; cameras behind a VLAN the host cannot reach are not discovered — pass `--subnet` from a host on that VLAN.
 - No recording or motion detection in this version — live view, wall, snapshots only.
+- Anonymous mode only works on cameras that are already configured to stream without authentication (empty credentials / "no auth" enabled). It cannot and does not bypass a camera that asks for a password (`401/403`); for your own locked camera use the default credentials from its label/manual or hold the reset button ~10 s to factory-reset it.
+- Anonymous HTTP snapshot mode polls at ~2 fps (JPEG endpoint speed) rather than ffmpeg's 8 fps; anonymous RTSP runs at the normal 8 fps.
 - The self-signed certificate triggers a browser warning once per device.
 - Tested against a synthetic RTSP 401 server, an HTTP MP4 source, and loopback scans; not yet against physical cameras — verify on your own hardware.
 

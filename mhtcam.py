@@ -399,6 +399,135 @@ def camera_url_allowed(url):
     return True, ""
 
 
+# --------------------------------------------------------------------------
+# Anonymous (no-password) cameras
+#
+# Some cameras are deliberately or accidentally configured to serve a stream
+# without authentication. Those can be viewed with empty credentials — that is
+# not a bypass, it is simply the camera's own configuration. Anything that
+# answers 401/403 is left alone: this code never guesses passwords, never
+# replays default credentials and never exploits a firmware bug.
+# --------------------------------------------------------------------------
+HTTP_SNAP_PATHS = [
+    "/snapshot.jpg", "/image/jpeg.cgi", "/cgi-bin/snapshot.cgi",
+    "/cgi-bin/snapshot.cgi?channel=1", "/ISAPI/Streaming/channels/101/picture",
+    "/ISAPI/Streaming/channels/102/picture", "/axis-cgi/jpg/image.cgi",
+    "/video.mjpg", "/mjpg/video.mjpg", "/videostream.cgi", "/snap.jpg",
+    "/jpg/image.jpg", "/onvif-http/snapshot", "/live.snapshot", "/tmpfs/auto.jpg",
+]
+
+
+def rtsp_describe(ip, port, path, timeout=1.2):
+    """Unauthenticated RTSP DESCRIBE → (status_code, sdp_snippet)."""
+    url = "rtsp://%s:%d%s" % (ip, port, path)
+    req = ("DESCRIBE %s RTSP/1.0\r\nCSeq: 1\r\nUser-Agent: mhtcam/%s\r\n"
+           "Accept: application/sdp\r\n\r\n" % (url, VERSION)).encode()
+    try:
+        with socket.create_connection((ip, port), timeout=timeout) as s:
+            s.settimeout(timeout)
+            s.sendall(req)
+            data = b""
+            while b"\r\n\r\n" not in data and len(data) < 8192:
+                c = s.recv(2048)
+                if not c:
+                    break
+                data += c
+    except OSError:
+        return 0, ""
+    head, _, body = data.partition(b"\r\n\r\n")
+    m = re.match(r"RTSP/\d\.\d (\d{3})", head.decode("latin1", "replace"))
+    return (int(m.group(1)) if m else 0), body[:200].decode("latin1", "replace")
+
+
+def anonymous_rtsp(ip, vendor="", quality="main", port=554):
+    """Return an rtsp:// URL the camera serves with NO credentials, or "".
+
+    Stops at the first 401/403: a camera that asks for a password is reported
+    as protected and is not probed further.
+    """
+    for cand in rtsp_candidates(ip, "", "", vendor, quality):
+        parts = urlsplit(cand)
+        path = parts.path + ("?" + parts.query if parts.query else "")
+        code, _ = rtsp_describe(ip, port, path or "/")
+        if code == 200:
+            return "rtsp://%s:%d%s" % (ip, port, path or "/")
+        if code in (401, 403):
+            return ""
+    return ""
+
+
+def http_get_raw(url, timeout=3.0, max_bytes=2 * 1024 * 1024):
+    """Minimal HTTP(S) GET over a socket → (status, body, content_type)."""
+    try:
+        u = urlsplit(url)
+        host = u.hostname
+        if not host:
+            return 0, b"", ""
+        port = u.port or (443 if u.scheme == "https" else 80)
+        path = (u.path or "/") + ("?" + u.query if u.query else "")
+        raw = socket.create_connection((host, port), timeout=timeout)
+        if u.scheme == "https":
+            ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+            ctx.check_hostname = False
+            ctx.verify_mode = ssl.CERT_NONE
+            raw = ctx.wrap_socket(raw, server_hostname=host)
+        raw.settimeout(timeout)
+        req = ("GET %s HTTP/1.0\r\nHost: %s\r\nUser-Agent: mhtcam/%s\r\n"
+               "Accept: */*\r\nConnection: close\r\n\r\n" % (path, host, VERSION))
+        raw.sendall(req.encode())
+        data = b""
+        while len(data) < max_bytes:
+            try:
+                c = raw.recv(65536)
+            except socket.timeout:
+                break
+            if not c:
+                break
+            data += c
+        raw.close()
+    except (OSError, ssl.SSLError, ValueError):
+        return 0, b"", ""
+    head, _, body = data.partition(b"\r\n\r\n")
+    lines = head.decode("latin1", "replace").split("\r\n")
+    m = re.match(r"HTTP/\d\.\d (\d{3})", lines[0] if lines else "")
+    code = int(m.group(1)) if m else 0
+    ctype = ""
+    for ln in lines[1:]:
+        if ln.lower().startswith("content-type:"):
+            ctype = ln.split(":", 1)[1].strip().lower()
+    return code, body, ctype
+
+
+def anonymous_snapshot(ip, ports=(80, 8080, 8000)):
+    """Find an HTTP snapshot / MJPEG endpoint the camera serves without auth."""
+    for port in ports:
+        if not tcp_open(ip, port, 0.3):
+            continue
+        for path in HTTP_SNAP_PATHS:
+            url = "http://%s:%d%s" % (ip, port, path)
+            code, body, ctype = http_get_raw(url, timeout=2.0)
+            if code in (401, 403):
+                break                      # this port wants a login — stop knocking
+            if code == 200 and ("multipart" in ctype or body[:2] == b"\xff\xd8"):
+                return {"url": url, "kind": "mjpeg" if "multipart" in ctype else "jpeg"}
+    return None
+
+
+def probe_anonymous(ip, vendor="", quality="main"):
+    """Look for a stream the camera already exposes without a password.
+
+    → {"url": ..., "via": "rtsp" | "http-jpeg" | "http-mjpeg"} or None.
+    """
+    if tcp_open(ip, 554, 0.4):
+        url = anonymous_rtsp(ip, vendor, quality)
+        if url:
+            return {"url": url, "via": "rtsp"}
+    snap = anonymous_snapshot(ip)
+    if snap:
+        return {"url": snap["url"], "via": "http-" + snap["kind"]}
+    return None
+
+
 def rtsp_candidates(ip, user="", pwd="", vendor="", quality="main"):
     cred = ("%s:%s@" % (quote(user, safe=""), quote(pwd or "", safe=""))) if user else ""
     base = "rtsp://%s%s:554" % (cred, ip)
@@ -610,6 +739,9 @@ class Cam:
         if not urls:
             self._set_state("error", "URL မရှိပါ")
             return
+        if self.rec.get("http_snap"):
+            self._run_http(urls[0])
+            return
         idx = 0
         backoff = 1.5
         ever = False
@@ -645,6 +777,26 @@ class Cam:
                 continue
             self._set_state("error", err or AUTH_TEXT["empty"])
             return
+        self._set_state("offline", "")
+
+    def _run_http(self, url):
+        """Poll an HTTP snapshot / MJPEG endpoint (no ffmpeg needed)."""
+        backoff = 1.0
+        while not self.stop_evt.is_set():
+            code, body, ctype = http_get_raw(url, timeout=3.0)
+            if code == 200 and body[:2] == b"\xff\xd8":
+                self.working_url = url
+                self._frame(body)
+                backoff = 1.0
+                self.stop_evt.wait(0.5)
+                continue
+            if code in (401, 403):
+                self._set_state("auth", AUTH_TEXT["403" if code == 403 else "401"])
+                return
+            self._set_state("offline", "snapshot မရပါ — %s" % (
+                ("HTTP %d" % code) if code else "connection failed"))
+            self.stop_evt.wait(backoff)
+            backoff = min(15.0, backoff * 1.6)
         self._set_state("offline", "")
 
     def _stream(self, url):
@@ -755,6 +907,7 @@ def save_registry():
                 "vendor": r["vendor"], "quality": r["quality"],
                 "user": seal(r.get("user", "")), "pass": seal(r.get("pass", "")),
                 "custom_url": seal(r.get("custom_url", "")), "path": seal(r.get("path", "")),
+                "http_snap": bool(r.get("http_snap")),
             })
     try:
         os.makedirs(DATA_DIR, exist_ok=True)
@@ -789,6 +942,7 @@ def load_registry(start=True):
                 "pass": unseal(it.get("pass") or ""),
                 "custom_url": unseal(it.get("custom_url") or ""),
                 "path": unseal(it.get("path") or ""),
+                "http_snap": bool(it.get("http_snap")),
             }
             rec["urls"] = build_urls(rec)
             cam = Cam(rec)
@@ -1419,6 +1573,28 @@ class Handler(BaseHTTPRequestHandler):
         if not (ipaddress.ip_address(ip).is_private or ipaddress.ip_address(ip).is_loopback):
             return self._json({"ok": False, "error": "LAN (private) IP ပဲ ထည့်လို့ရပါတယ်"}, 400)
         cid = cam_id(ip)
+        if data.get("anonymous") in (True, 1, "1", "on", "true"):
+            # look for a stream the camera already serves without a password
+            vendor = clean_text(data.get("vendor"), 30)
+            quality = "sub" if data.get("quality") == "sub" else "main"
+            found = probe_anonymous(ip, vendor, quality)
+            if not found:
+                return self._json({"ok": False, "error":
+                    "ဒီ camera က login တောင်းနေတယ် (သို့) stream မဖွင့်ထားပါ — password မသိဘဲ ကျော်လို့ မရပါ။ "
+                    "ကိုယ်ပိုင် camera ဆိုရင် label/manual က default password ကြည့်ပါ (သို့) reset button ကို စက္ကန့် ၁၀ လောက်ဖိပြီး factory reset လုပ်ပါ"}, 404)
+            rec = {"id": cid, "ip": ip,
+                   "name": clean_text(data.get("name"), 40) or ip,
+                   "room": clean_text(data.get("room"), 24),
+                   "vendor": vendor, "quality": quality,
+                   "user": "", "pass": "", "custom_url": found["url"], "path": "",
+                   "http_snap": found["via"].startswith("http-")}
+            rec["urls"] = build_urls(rec)
+            put_cam(rec)
+            add_event("cam", "anonymous %s via %s" % (ip, found["via"]))
+            with REG_LOCK:
+                ent = CAMS.get(cid)
+            return self._json({"ok": True, "via": found["via"],
+                               "cam": cam_public(ent["rec"], ent["worker"])})
         ok, left = auth_gate(cid, fresh=True)
         if not ok:
             return self._json({"ok": False, "wait": left,
@@ -1924,6 +2100,7 @@ details.others summary{cursor:pointer;color:var(--muted);font-size:12.5px;paddin
         <label>Quality<select name="quality"><option value="main">HD (main stream)</option><option value="sub">SD (sub stream)</option></select></label>
         <label>RTSP path (optional)<input name="path" placeholder="/Streaming/Channels/101"></label>
         <label class="full">သို့မဟုတ် URL အပြည့် (optional)<input name="url" placeholder="rtsp://user:pass@192.168.1.64:554/..."></label>
+        <label class="full" style="flex-direction:row;align-items:center;gap:8px;color:var(--ink)"><input type="checkbox" name="anonymous" style="width:auto"> 🔓 လော့ဂ်အင် မလိုဘဲ စမ်းမယ် (password မလိုတဲ့ camera အတွက်)</label>
         <div class="actions"><button type="button" class="btn" id="addCancel">မလုပ်တော့</button><button type="submit" class="btn primary">ချိတ်မယ်</button></div>
       </form>
     </div>
@@ -2164,7 +2341,8 @@ function renderScan(s){
       html += '<div class="srow-c"><input class="u" value="admin" placeholder="user" autocomplete="off">' +
         '<input class="p" type="password" placeholder="password" autocomplete="off">' +
         '<input class="n" placeholder="နာမည် (optional)" autocomplete="off">' +
-        '<button class="btn primary c" type="button">ချိတ်မယ်</button></div>';
+        '<button class="btn primary c" type="button">ချိတ်မယ်</button>' +
+        '<button class="btn anon" type="button" title="camera က login မလိုဘဲ stream ဖွင့်ထားသလား စမ်းမယ်">🔓 လော့ဂ်အင် မလိုဘဲ စမ်း</button></div>';
     }
     html += '</div>';
   });
@@ -2192,6 +2370,23 @@ function renderScan(s){
       }
     });
   });
+  Array.prototype.forEach.call($('#scanRes').querySelectorAll('.anon'), function(b){
+    b.addEventListener('click', async function(){
+      var row = b.closest('.srow');
+      var ip = row.dataset.ip, vendor = row.dataset.vendor || '';
+      var n = row.querySelector('.n').value.trim();
+      var old = b.textContent;
+      b.disabled = true; b.textContent = 'စမ်းနေသည်…';
+      try{
+        var d = await api('/api/cams', {json:{ip:ip, vendor:vendor, name:n, anonymous:true}});
+        toast('🔓 ' + ip + ' — ' + (d.via || 'open') + ' stream တွေ့တယ် — tile ပေါ်လာမယ်');
+        S.scanSig = ''; await poll(); refreshScan();
+      }catch(e){
+        toast(e.message, true);
+        b.disabled = false; b.textContent = old;
+      }
+    });
+  });
 }
 $('#btnScan').addEventListener('click', startScan);
 $('#btnScan2').addEventListener('click', startScan);
@@ -2205,12 +2400,18 @@ $('#addCancel').addEventListener('click', closeAdd);
 $('#addForm').addEventListener('submit', async function(e){
   e.preventDefault();
   var f = e.target, data = {};
-  Array.prototype.forEach.call(f.elements, function(el){ if (el.name) data[el.name] = el.value.trim(); });
+  Array.prototype.forEach.call(f.elements, function(el){ if (el.name && el.type !== 'checkbox') data[el.name] = el.value.trim(); });
+  var anon = f.querySelector('[name=anonymous]').checked;
   var btn = f.querySelector('button[type=submit]');
   btn.disabled = true;
   try{
-    await api('/api/cams', {json: data});
-    toast('● ' + data.ip + ' ကို ချိတ်နေသည်');
+    if (anon){
+      var d = await api('/api/cams', {json:{ip:data.ip, vendor:data.vendor, name:data.name, room:data.room, anonymous:true}});
+      toast('🔓 ' + data.ip + ' — ' + (d.via || 'open') + ' stream တွေ့တယ်');
+    } else {
+      await api('/api/cams', {json: data});
+      toast('● ' + data.ip + ' ကို ချိတ်နေသည်');
+    }
     f.reset(); closeAdd(); poll();
   }catch(err){ toast(err.message, true); }
   btn.disabled = false;
