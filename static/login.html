@@ -152,7 +152,7 @@ if ('serviceWorker' in navigator) {
 
   function friendly(e) {
     var c = e && e.code ? e.code : '';
-    if (c === 'auth/unauthorized-domain') return 'ဒီ domain ကို Firebase မှာ ခွင့်မပြုရသေးပါ — Firebase Console → Authentication → Settings → Authorized domains မှာ mhtcamera.callmekoko.cv ထည့်ပါ';
+    if (c === 'auth/unauthorized-domain') return 'ဒီ domain (' + location.hostname + ') ကို Firebase မှာ ခွင့်မပြုရသေးပါ — Firebase Console → Authentication → Settings → Authorized domains မှာ ' + location.hostname + ' ထည့်ပါ';
     if (c === 'auth/operation-not-allowed') return 'Google sign-in provider ကို Firebase Console → Authentication → Sign-in method မှာ Enable လုပ်ပါ';
     if (c === 'auth/popup-closed-by-user' || c === 'auth/cancelled-popup-request') return '';
     if (c === 'auth/popup-blocked') return 'Popup ပိတ်ထားတယ် — browser က popup ခွင့်ပြုပါ (သို့) ပြန် reload လုပ်ကြည့်ပါ';

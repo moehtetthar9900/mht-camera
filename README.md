@@ -146,7 +146,6 @@ cd "mht-camera (2)"
 ရွေးချယ်စရာ flag —
 
 ```bash
-CF_API_TOKEN=xxx ./deploy/setup-mac-tunnel.sh cam.example.com --access you@example.com  # + email OTP (Zero Trust)
 ./deploy/setup-mac-tunnel.sh cam.example.com --no-awake   # caffeinate မထည့်
 ./deploy/setup-mac-tunnel.sh --status                     # run နေသလား + log + HTTP စစ်
 ./deploy/setup-mac-tunnel.sh --uninstall                  # launchd ၃ ခု ဖျက်
@@ -159,11 +158,13 @@ CF_API_TOKEN=xxx ./deploy/setup-mac-tunnel.sh cam.example.com --access you@examp
 3. **Mac အိပ်မသွားရ** — script က `caffeinate -i -m -s` ကို launchd agent (`local.mhtcam.awake`)
    နဲ့ တင်ပေးထားတယ် (power ချိတ်ထားရင် အလုပ်လုပ်တယ်)။ ဖုံး (lid) ပိတ်ထားရင်တော့ macOS က
    အိပ်တယ် — ဖုံးဖွင့်ထားပါ (သို့) `sudo pmset -c sleep 0` နဲ့ ချိန်ညှိပါ။
-4. **admin password ခိုင်မာရမယ်** — URL က public ဖြစ်လို့ login ကပဲ တံခါးခံတယ်။
-   `certs/admin.pass` ကို ဖတ်ပြီး လိုအပ်ရင် ပြောင်း (server run ရင် `--admin-pass` နဲ့)။
-   ပိုလုံခြုံချင်ရင် `--access you@example.com` နဲ့ Zero Trust Access app ဖန်တီးပါ — URL ဖွင့်တာနဲ့
-   email → one-time PIN ခံမယ်၊ ပြီးမှ admin password ခံမယ် (API token permission:
-   **Access: Apps and Policies → Edit**)။
+4. **တံခါးခံတာ = Firebase admin Gmail** — URL က public ဖြစ်လို့ login page ကပဲ ခံတယ်။
+   `firebase.json` ထဲက `admins` list (ဥပမာ `moehtetthar30@gmail.com`) နဲ့ပဲ Google sign-in ဝင်လို့ရမယ်၊
+   တခြား Gmail ဆိုရင် "ခွင့်မပြုထားပါ" နဲ့ ငြင်းမယ်။ Cloudflare Access/OTP မလိုပါ။
+   **လိုတာ ၁ ခု** — Firebase Console → Authentication → Settings → **Authorized domains** မှာ
+   `cam.example.com` ထည့်ထားပါ (မထည့်ရင် `auth/unauthorized-domain`)။
+   Password login က fallback အနေနဲ့ ကျန်နေတယ် (`certs/admin.pass`) — လုံးဝပိတ်ချင်ရင် `--admin-pass`
+   ကို ရှည်ခိုင်မာတာထားပါ။
 
 **Stream မပြတ်အောင်** — Cloudflare/မိုဘိုင်း network က long-lived MJPEG ကို ဖြတ်တတ်လို့
 - server က ပုံအသစ်မရှိရင် ၅ စက္ကန့်တစ်ခါ နောက်ဆုံးပုံကို ပြန်ပို့ (heartbeat — proxy idle timeout မဖြစ်)
@@ -175,6 +176,7 @@ CF_API_TOKEN=xxx ./deploy/setup-mac-tunnel.sh cam.example.com --access you@examp
 ```bash
 launchctl list | grep mhtcam            # သုံးခု ပေါ်နေရမယ် (server / tunnel / awake)
 ./deploy/setup-mac-tunnel.sh --status   # တစ်ချက်တည်း စစ်
+curl -sk https://127.0.0.1:8443/auth/config   # "enabled": true ဖြစ်ရမယ် (Google login ON)
 tail -f /tmp/mhtcam-server.log          # server log
 tail -f /tmp/mhtcam-tunnel.log          # tunnel log
 curl -I https://cam.example.com/login   # အပြင်ကနေ 200/302 ရရမယ်
