@@ -140,7 +140,7 @@ cd "mht-camera (2)"
 | 3 | tunnel `mhtcam` ဖန်တီး (ရှိပြီးသားဆို ပြန်သုံး) |
 | 4 | `mhtcamera.callmekoko.cv` → tunnel DNS route (`--overwrite-dns` — VPS tunnel ကို ညွှန်နေရင် ဒီ Mac ကို ရွှေ့ပေးတယ်) |
 | 5 | `~/.cloudflared/config.yml` — ingress `https://127.0.0.1:8443` + `noTLSVerify` |
-| 6 | launchd `local.mhtcam.server` (server) + `local.mhtcam.tunnel` (cloudflared) + `local.mhtcam.awake` (caffeinate) — `RunAtLoad` + `KeepAlive` → boot မှာ စ၊ ပြတ်ရင် ၁၀ စက္ကန့်အတွင်း ပြန် |
+| 6 | launchd `local.mhtcam.server` (Terminal window ထဲမှာ server စ — Local Network permission အတွက်) + `local.mhtcam.tunnel` (cloudflared) + `local.mhtcam.awake` (caffeinate) — `RunAtLoad` → boot မှာ စ |
 | 7 | URL + admin password ကို ပြ |
 
 ရွေးချယ်စရာ flag —
@@ -155,6 +155,9 @@ cd "mht-camera (2)"
 
 1. **domain က Cloudflare ပေါ်မှာ ရှိရမယ်** (nameserver ကို Cloudflare ကို ညွှန်ထား) — `mhtcamera.callmekoko.cv` ရဲ့ CNAME ကို script က ဒီ Mac ရဲ့ tunnel ဆီ ရွှေ့ပေးမယ်။ တခြား domain သုံးချင်ရင် arg နဲ့ ပေးပါ။
 2. **MacBook က အိမ် WiFi (camera တွေရှိတဲ့ WiFi) ပေါ် ချိတ်ထားရမယ်** — server က အဲ့ WiFi ပေါ်က camera တွေကို ဖတ်တာမို့။
+   **server က "MHT Camera server" Terminal window ထဲမှာ run တယ်** — macOS 15+ က launchd agent ကို
+   Local Network permission မပေးလို့ (WiFi scan က device 0 ခု ဖြစ်တယ်)။ အဲ့ window ကို **မပိတ်ပါနဲ့** —
+   `Cmd+M` နဲ့ minimize ထားလို့ရ။ ပိတ်မိရင် `deploy/run-server.command` ကို double-click (သို့) setup script ပြန် run။
 3. **Mac အိပ်မသွားရ** — script က `caffeinate -i -m -s` ကို launchd agent (`local.mhtcam.awake`)
    နဲ့ တင်ပေးထားတယ် (power ချိတ်ထားရင် အလုပ်လုပ်တယ်)။ ဖုံး (lid) ပိတ်ထားရင်တော့ macOS က
    အိပ်တယ် — ဖုံးဖွင့်ထားပါ (သို့) `sudo pmset -c sleep 0` နဲ့ ချိန်ညှိပါ။
@@ -450,7 +453,7 @@ Browser မှာ `https://127.0.0.1:8443/viewer` ဖွင့်ပါ → cert
 | camera row က `stream မရပါ` | ① IP မှန်လား (`ping 192.168.1.64`) ② user/pass မှန်လား (Hikvision/Dahua က default `admin` + device password) ③ HTTP port မဟုတ်ဘဲ RTSP port 554 ဖွင့်ထားလား ④ camera ရဲ့ RTSP ကို enable လုပ်ထားလား (Hikvision: Network → Advanced → Integration Protocol) ⑤ **⟳** နှိပ်ပြီး ပြန်စမ်း |
 | `server က WiFi/LAN ပေါ်မှာ မရှိပါ` | VPS/cloud server ပေါ်မှာ run နေလို့ — အဲ့ဒါက public IP ဖြစ်လို့ scan မလုပ်အောင် ကာထားတယ်။ အိမ် WiFi ချိတ်ထားတဲ့ Mac ပေါ်မှာ run ပါ (VPS ကနေ စမ်းချင်ရင် `deploy/README-remote.md` နည်းလမ်း ၂/၃) |
 | camera တွေ့ပေမယ့် ချိတ်မရ | port scan က 554 မမြင်ရင် (router/AP isolation) — Mac နဲ့ camera တူညီတဲ့ WiFi/SSID ပေါ်မှာ ရှိမရှိ စစ်ပါ။ Guest WiFi မှာ client isolation ဖွင့်ထားတတ်တယ် |
-| scan မှာ **device 0 ခု** | ကတ်ထဲက စာကြောင်းကို ကြည့်ပါ — `ping 0 · arp 0 · udp 0 · tcp 0` ဆိုရင် Mac ကို **Local Network permission** မပေးရသေးတာ (macOS 15+): System Settings → Privacy & Security → **Local Network** → Terminal / python3 ကို ON → `./deploy/setup-mac-tunnel.sh` ပြန် run · `ping`/`arp` က 0 မဟုတ်ဘဲ camera မပါရင် camera က တခြား WiFi/subnet (ဥပမာ `192.168.1.x`) ပေါ်မှာ — camera ကို router subnet ထဲ ပြောင်းပါ (သို့) Mac ကို အဲ့ WiFi ပေါ် ချိတ်ပါ။ ကိုယ်တိုင်စစ်ရန်: `python3 lan_scan.py` (Terminal ကနေ run ရင် output အပြည့်မြင်ရမယ်) |
+| scan မှာ **device 0 ခု** | ကတ်ထဲက စာကြောင်းကို ကြည့်ပါ — `ping 0 · arp 0 · udp 0 · tcp 0` ဆိုရင် server ကို **Terminal window ထဲမှာ မပေးရသေးတာ** (macOS 15+ က launchd agent ကို Local Network permission မပေးလို့): `./deploy/setup-mac-tunnel.sh` ပြန် run → "MHT Camera server" Terminal window ပွင့်လာမယ် → အဲ့ဒါနဲ့ scan ပြန်လုပ် · `python3 lan_scan.py` (Terminal ကနေ) run ရင် device 49 ခု/ camera 12 ခု မြင်ရမယ် · `ping`/`arp` က 0 မဟုတ်ဘဲ camera မပါရင် camera က တခြား WiFi/subnet ပေါ်မှာ |
 | wall မှာ tile တစ်ခုချင်း နှေးတယ် | ကော်လံ ၂ ကိုပြောင်း + ချိတ်ထားတဲ့ camera တွေကို **SD** ပြောင်း · Mac ရဲ့ CPU က ffmpeg ၁ ခုစီ ၁ core ယူတယ် |
 | camera IP ပြောင်းသွားပြီး ချိတ်မရ | WiFi စကင်မယ် ပြန်နှိပ် → IP အသစ်နဲ့ row ပေါ်လာ → ချိတ် → row အဟောင်းကို ✕ ဖျက် (နာမည်/အခန်း ပြန်ပေးပါ) |
 
@@ -463,7 +466,7 @@ Browser မှာ `https://127.0.0.1:8443/viewer` ဖွင့်ပါ → cert
 | အချက် | တန်ဖိုး |
 |---|---|
 | URL | `https://mhtcamera.callmekoko.cv/viewer` (login → admin Gmail) |
-| Server | MacBook · launchd `local.mhtcam.server` · `--bind 127.0.0.1 --public-ip mhtcamera.callmekoko.cv --public-port 443` |
+| Server | MacBook · `deploy/run-server.command` (Terminal window ထဲမှာ — launchd `local.mhtcam.server` က စပေးတယ်) · `--bind 127.0.0.1 --public-ip mhtcamera.callmekoko.cv --public-port 443` |
 | Tunnel | launchd `local.mhtcam.tunnel` → `cloudflared tunnel run mhtcam-mac` · ingress `mhtcamera.callmekoko.cv → https://127.0.0.1:8443` (`noTLSVerify: true`) |
 | အိပ်မသွား | launchd `local.mhtcam.awake` → `caffeinate -i -m -s` |
 | စစ်ရန် | `./deploy/setup-mac-tunnel.sh --status` |

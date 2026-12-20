@@ -15,7 +15,7 @@
 #   4) mhtcamera.callmekoko.cv → tunnel DNS route (--overwrite-dns: VPS tunnel ကနေ ဒီ Mac ကို ရွှေ့)
 #   5) ~/.cloudflared/config.yml ရေး (ingress → https://127.0.0.1:PORT, noTLSVerify)
 #   6) launchd (LaunchAgents) ၃ ခု တင်:
-#        local.mhtcam.server  → owncam_server.py  (boot မှာ အလိုလို စ၊ ပြတ်ရင် ပြန်)
+#        local.mhtcam.server  → Terminal window ထဲမှာ owncam_server.py စ (Local Network permission အတွက်)
 #        local.mhtcam.tunnel  → cloudflared tunnel run mhtcam
 #        local.mhtcam.awake   → caffeinate (Mac အိပ်မသွားအောင်)
 #   7) ဖုန်း/အပြင် ကနေ ဝင်ရန် URL + admin password ကို ပြ
@@ -72,6 +72,11 @@ if [ "$MODE" = "status" ]; then
       say "  ✗ $L : loaded မဟုတ်"
     fi
   done
+  if pgrep -f "owncam_server.py --port" >/dev/null 2>&1; then
+    say "  ✓ server : Terminal window ထဲမှာ run နေသည် (pid $(pgrep -f 'owncam_server.py --port' | tr '\n' ' '))"
+  else
+    say "  ✗ server : မရှိ — Terminal window ပိတ်သွားသလား · deploy/run-server.command ကို run ပါ"
+  fi
   say ""
   say "── processes ──"
   pgrep -fl "owncam_server.py" || say "  (server မရှိ)"
@@ -100,6 +105,7 @@ if [ "$MODE" = "uninstall" ]; then
     say "✓ removed $L"
   done
   pkill -f "owncam_server.py --port" 2>/dev/null || true
+  pkill -f "sh .*run-server\.command$" 2>/dev/null || true
   say "✓ tunnel/DNS/config (~/.cloudflared) ကို မဖျက်ထားပါ — ပြန်သုံးလိုရတယ်"
   exit 0
 fi
@@ -197,6 +203,35 @@ ingress:
 EOF
 say "✓ config: $CFDIR/config.yml"
 
+# ---------- 5b) server launcher (Terminal window — Local Network permission) ----------
+# macOS 15+ မှာ launchd agent (python3) ကို Local Network permission မပေးလို့
+# WiFi scan က device 0 ခု ဖြစ်နေတယ်။ Terminal ကနေ run ရင်တော့ permission ရတယ် —
+# ဒါကြောင့် server ကို Terminal window ထဲမှာ run အောင် .command ဖိုင် ဖန်တီးတယ်။
+cat > "$DIR/deploy/run-server.command" <<EOF
+#!/bin/sh
+# MHT Camera server — Terminal ထဲမှာ run (Local Network permission အတွက်)
+# ဒီ window ကို မပိတ်ပါနဲ့ — Cmd+M နဲ့ minimize ထားလို့ရ
+cd "$DIR" || exit 1
+export PATH="/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin:\$PATH"
+printf '\033]0;MHT Camera server\007'
+PORT="$PORT"
+LOG=/tmp/mhtcam-server.log
+if lsof -nP -iTCP:\$PORT -sTCP:LISTEN >/dev/null 2>&1; then
+  echo "port \$PORT မှာ server run နေပြီ — ဒီ window ပိတ်လို့ရ"
+  exit 0
+fi
+echo "MHT Camera server — ဒီ window ကို မပိတ်ပါနဲ့ (minimize ထားလို့ရ)"
+echo "log: \$LOG"
+while true; do
+  echo "[\$(date '+%H:%M:%S')] server စတင်နေသည်…"
+  python3 -u owncam_server.py --port "\$PORT" --bind 127.0.0.1 --public-ip "$DOMAIN" --public-port 443 >> "\$LOG" 2>&1
+  echo "[\$(date '+%H:%M:%S')] server ရပ်သွား — 3 စက္ကန့်နေပြီး ပြန်စမယ်"
+  sleep 3
+done
+EOF
+chmod +x "$DIR/deploy/run-server.command"
+say "✓ server launcher: deploy/run-server.command (Terminal ထဲမှာ run)"
+
 # ---------- 6) launchd plists ----------
 cat > "$AGENTS/local.mhtcam.server.plist" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
@@ -206,25 +241,14 @@ cat > "$AGENTS/local.mhtcam.server.plist" <<EOF
   <key>Label</key><string>local.mhtcam.server</string>
   <key>ProgramArguments</key>
   <array>
-    <string>/usr/bin/env</string>
-    <string>python3</string>
-    <string>$DIR/owncam_server.py</string>
-    <string>--port</string><string>$PORT</string>
-    <string>--bind</string><string>127.0.0.1</string>
-    <string>--public-ip</string><string>$DOMAIN</string>
-    <string>--public-port</string><string>443</string>
+    <string>/usr/bin/open</string>
+    <string>-a</string>
+    <string>Terminal</string>
+    <string>$DIR/deploy/run-server.command</string>
   </array>
-  <key>WorkingDirectory</key><string>$DIR</string>
-  <key>EnvironmentVariables</key>
-  <dict>
-    <key>PATH</key><string>/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
-    <key>PYTHONUNBUFFERED</key><string>1</string>
-  </dict>
   <key>RunAtLoad</key><true/>
-  <key>KeepAlive</key><true/>
+  <key>KeepAlive</key><false/>
   <key>ThrottleInterval</key><integer>5</integer>
-  <key>StandardOutPath</key><string>/tmp/mhtcam-server.log</string>
-  <key>StandardErrorPath</key><string>/tmp/mhtcam-server.log</string>
 </dict>
 </plist>
 EOF
@@ -316,6 +340,9 @@ launchctl unload "$AGENTS/local.mhtcam.tunnel.plist" 2>/dev/null || true
 if [ "$AWAKE" = "1" ]; then
   launchctl unload "$AGENTS/local.mhtcam.awake.plist" 2>/dev/null || true
 fi
+# server ဟောင်း / Terminal loop ဟောင်း ရှိရင် ရပ် (port လွတ်အောင်)
+pkill -f "owncam_server.py --port" 2>/dev/null || true
+pkill -f "sh .*run-server\.command$" 2>/dev/null || true
 sleep 1
 launchctl load -w "$AGENTS/local.mhtcam.server.plist"
 if [ "$AWAKE" = "1" ]; then
@@ -345,6 +372,7 @@ say "  login            : \"Google နဲ့ ဝင်မယ်\" (admin Gmail) 
 say ""
 say "  • ဖုန်း/4G ကနေ အဲ့ URL ဖွင့် → login → 📷 WiFi CCTV → WiFi စကင်မယ်"
 say "  • MacBook က အိမ် WiFi (camera တွေရှိတဲ့ WiFi) ပေါ် ချိတ်ထားရမယ်"
+say "  • server က \"MHT Camera server\" Terminal window ထဲမှာ run — မပိတ်ပါနဲ့ (Cmd+M နဲ့ minimize ထားလို့ရ)"
 say "  • Mac အိပ်မသွားအောင် caffeinate (local.mhtcam.awake) တင်ထားပြီ"
 say "    ဖုံး (lid) ပိတ်ထားရင်တော့ အိပ်နိုင်တယ် — ဖုံးဖွင့်ထားပါ / power ချိတ်ထားပါ"
 say "  • VPS က tunnel ကို ရပ်ထားလို့ရ (DNS က ဒီ Mac ကို ညွှန်နေပြီ)"

@@ -910,7 +910,8 @@ section h2 span{font-size:11.5px;color:var(--faint);font-weight:600;letter-spaci
       var sub = 'port ' + (c.ports || []).slice(0, 5).join(', ');
       if (c.title) sub += ' · “' + c.title + '”';
       (c.notes || []).forEach(function (n) { sub += ' · ' + n; });
-      html += '<div class="camrow" data-ip="' + esc(c.ip) + '">' +
+      var cv = c.vendor || (/Dahua/i.test((c.notes || []).join(' ')) ? 'Dahua' : '');
+      html += '<div class="camrow" data-ip="' + esc(c.ip) + '" data-vendor="' + esc(cv) + '">' +
         '<span class="cip">' + esc(c.ip) + '</span>' +
         '<span class="tag cam">CAMERA</span>' +
         '<span class="cmeta">' + esc(meta) + '<small>' + esc(sub) + '</small></span>';
@@ -931,12 +932,13 @@ section h2 span{font-size:11.5px;color:var(--faint);font-weight:600;letter-spaci
       b.addEventListener('click', async function () {
         var row = b.closest('.camrow');
         var ip = row.getAttribute('data-ip');
+        var vd = row.getAttribute('data-vendor') || '';
         var u = row.querySelector('.cu').value.trim();
         var p = row.querySelector('.cp').value;
         b.disabled = true; b.textContent = 'ချိတ်နေသည်…';
         try {
           var q = '/cctv/add?ip=' + encodeURIComponent(ip) + '&user=' + encodeURIComponent(u) +
-            '&pass=' + encodeURIComponent(p);
+            '&pass=' + encodeURIComponent(p) + '&vendor=' + encodeURIComponent(vd);
           var r = await fetch(q, { method: 'POST', cache: 'no-store' });
           var d = await r.json();
           if (!d.ok) throw new Error(d.error || ('HTTP ' + r.status));

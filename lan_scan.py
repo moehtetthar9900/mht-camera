@@ -146,10 +146,11 @@ def subnet_hosts(ip, prefix):
 
 
 def ping(host, timeout_ms=900):
+    ping_bin = "/sbin/ping" if os.path.exists("/sbin/ping") else "ping"
     if IS_MAC:
-        cmd = ["ping", "-c", "1", "-n", "-W", str(timeout_ms), host]
+        cmd = [ping_bin, "-c", "1", "-n", "-W", str(timeout_ms), host]
     else:
-        cmd = ["ping", "-c", "1", "-n", "-W", str(max(1, timeout_ms // 1000)), host]
+        cmd = [ping_bin, "-c", "1", "-n", "-W", str(max(1, timeout_ms // 1000)), host]
     try:
         p = subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                            timeout=timeout_ms / 1000.0 + 1.5)
@@ -175,7 +176,8 @@ def read_arp():
     on en0 ifscope [ethernet]"), Linux pads them to 17 chars — accept both and
     normalise so the vendor lookup still works.
     """
-    out = _run(["arp", "-an"])
+    arp_bin = "/usr/sbin/arp" if os.path.exists("/usr/sbin/arp") else "arp"
+    out = _run([arp_bin, "-an"])
     table = {}
     for line in out.splitlines():
         m = re.search(r"\((\d+\.\d+\.\d+\.\d+)\)\s+at\s+([0-9a-fA-F]{1,2}(?::[0-9a-fA-F]{1,2}){5})",
