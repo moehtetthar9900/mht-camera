@@ -45,9 +45,31 @@ cloudflared tunnel run --url https://127.0.0.1:8443 --no-tls-verify mhtcam
 ./deploy/setup-mac-tunnel.sh cam.example.com
 ```
 
-`cloudflared login` → tunnel ဖန်တီး → DNS route → `config.yml` → launchd (server + tunnel)
-အားလုံး အလိုလို လုပ်ပြီး URL + admin password ကို ပြတယ်။ အသေးစိတ် README ရဲ့
-"MacBook မှာ အမြဲ run + ကိုယ်ပိုင် domain" ကို ကြည့်ပါ။
+`cloudflared login` → tunnel ဖန်တီး → DNS route → `config.yml` → launchd (server + tunnel + caffeinate)
+အားလုံး အလိုလို လုပ်ပြီး URL + admin password ကို ပြတယ်။
+
+```bash
+# ဖုန်း/4G ကနေ ဝင်တဲ့အခါ email OTP ပါ ထပ်ခံချင်ရင် (Zero Trust Access)
+CF_API_TOKEN=xxx ./deploy/setup-mac-tunnel.sh cam.example.com --access you@example.com
+
+./deploy/setup-mac-tunnel.sh --status      # run နေသလား / log / HTTP စစ်
+./deploy/setup-mac-tunnel.sh --uninstall   # launchd ၃ ခု ဖျက်
+```
+
+| လိုချင်တာ | ရ/မရ | ဘယ်လိုလုပ် |
+| --- | --- | --- |
+| Terminal ပိတ်လည်း run | ✅ | launchd `KeepAlive` (server + tunnel) |
+| Mac reboot လည်း ပြန်စ | ✅ | `RunAtLoad` (login ဝင်ပြီးရင်) |
+| Mac အိပ်မသွား | ✅ | `local.mhtcam.awake` → `caffeinate -i -m -s` (`--no-awake` နဲ့ ပိတ်နိုင်) |
+| ဖုံး (lid) ပိတ်လည်း run | ❌ | ဖုံးပိတ်ရင် macOS က အိပ်တယ် — ဖုံးဖွင့်ထားပါ / power ချိတ်ထားပါ |
+| Stream ပြတ်ရင် ပြန်ချိတ် | ✅ | viewer က `/live` ကို error/12s stall မှာ auto-reconnect (backoff 0.7→6s) |
+| Proxy က stream ဖြတ်မချ | ✅ | server က ပုံအသစ်မရှိရင် ၅ စက္ကန့်တစ်ခါ နောက်ဆုံးပုံ ပြန်ပို့ (heartbeat) |
+
+> **Zero Trust (email OTP)** — `--access` သုံးရင် API token တစ်ခု လိုတယ်:
+> [dash.cloudflare.com/profile/api-tokens](https://dash.cloudflare.com/profile/api-tokens) → Create Token →
+> permission **Access: Apps and Policies → Edit** (account scope)။ Token မရှိရင် script က
+> dashboard မှာ ကိုယ်တိုင်ဖန်တီးရမယ့် အဆင့်တွေကို ပြပေးတယ်။
+> ဒါဆိုရင် URL ဖွင့်တာနဲ့ Cloudflare login (email → PIN) ခံမယ်၊ ပြီးမှ admin password ခံမယ် — နှစ်ဆ။
 
 quick tunnel (`./tunnel.sh`) ကတော့ စမ်းဖို့ပဲ — URL က run တိုင်း ပြောင်းတယ်၊ terminal ပိတ်ရင် ပျက်တယ်။
 

@@ -1825,6 +1825,7 @@ class Handler(BaseHTTPRequestHandler):
         self.close_connection = True
         last_seq = -1
         started = time.time()
+        last_write = started
         try:
             while True:
                 with LOCK:
@@ -1833,7 +1834,8 @@ class Handler(BaseHTTPRequestHandler):
                         jpeg, seq, last = d["jpeg"], d["seq"], d["last"]
                     else:
                         jpeg, seq, last = None, -1, 0
-                if jpeg and seq != last_seq:
+                # ပုံအသစ် မရှိရင် ၅ စက္ကန့်တစ်ခါ နောက်ဆုံးပုံကို ပြန်ပို့ — proxy idle timeout မဖြစ်အောင်
+                if jpeg and (seq != last_seq or time.time() - last_write > 5):
                     part = (
                         b"--frame\r\nContent-Type: image/jpeg\r\n"
                         + f"Content-Length: {len(jpeg)}\r\n\r\n".encode()
@@ -1842,7 +1844,8 @@ class Handler(BaseHTTPRequestHandler):
                     self.wfile.write(part)
                     self.wfile.flush()
                     last_seq = seq
-                    started = time.time()
+                    last_write = time.time()
+                    started = last_write
                 else:
                     if time.time() - last > DEVICE_FORGET_SEC:
                         break

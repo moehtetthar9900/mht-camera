@@ -140,24 +140,41 @@ cd "mht-camera (2)"
 | 3 | tunnel `mhtcam` ဖန်တီး (ရှိပြီးသားဆို ပြန်သုံး) |
 | 4 | `cam.example.com` → tunnel DNS route (Cloudflare DNS မှာ CNAME အလိုလိုထည့်) |
 | 5 | `~/.cloudflared/config.yml` — ingress `https://127.0.0.1:8443` + `noTLSVerify` |
-| 6 | launchd `local.mhtcam.server` (server) + `local.mhtcam.tunnel` (cloudflared) — `RunAtLoad` + `KeepAlive` → boot မှာ စ၊ ပြတ်ရင် ၁၀ စက္ကန့်အတွင်း ပြန် |
+| 6 | launchd `local.mhtcam.server` (server) + `local.mhtcam.tunnel` (cloudflared) + `local.mhtcam.awake` (caffeinate) — `RunAtLoad` + `KeepAlive` → boot မှာ စ၊ ပြတ်ရင် ၁၀ စက္ကန့်အတွင်း ပြန် |
 | 7 | URL + admin password ကို ပြ |
+
+ရွေးချယ်စရာ flag —
+
+```bash
+CF_API_TOKEN=xxx ./deploy/setup-mac-tunnel.sh cam.example.com --access you@example.com  # + email OTP (Zero Trust)
+./deploy/setup-mac-tunnel.sh cam.example.com --no-awake   # caffeinate မထည့်
+./deploy/setup-mac-tunnel.sh --status                     # run နေသလား + log + HTTP စစ်
+./deploy/setup-mac-tunnel.sh --uninstall                  # launchd ၃ ခု ဖျက်
+```
 
 **လိုအပ်ချက် ၄ ခု**
 
 1. **domain က Cloudflare ပေါ်မှာ ရှိရမယ်** (nameserver ကို Cloudflare ကို ညွှန်ထား) — `cam.example.com` ကို DNS record က script က ထည့်ပေးမယ်။
 2. **MacBook က အိမ် WiFi (camera တွေရှိတဲ့ WiFi) ပေါ် ချိတ်ထားရမယ်** — server က အဲ့ WiFi ပေါ်က camera တွေကို ဖတ်တာမို့။
-3. **Mac အိပ်မသွားရ** — System Settings → Battery → Options →
-   *Prevent automatic sleeping when display is turned off* ဖွင့် (သို့) `sudo pmset -c sleep 0`။
-   Lid ပိတ်ထားရင် (clamshell) ပါဝါချိတ်ထားဖို့ လိုတယ်။
+3. **Mac အိပ်မသွားရ** — script က `caffeinate -i -m -s` ကို launchd agent (`local.mhtcam.awake`)
+   နဲ့ တင်ပေးထားတယ် (power ချိတ်ထားရင် အလုပ်လုပ်တယ်)။ ဖုံး (lid) ပိတ်ထားရင်တော့ macOS က
+   အိပ်တယ် — ဖုံးဖွင့်ထားပါ (သို့) `sudo pmset -c sleep 0` နဲ့ ချိန်ညှိပါ။
 4. **admin password ခိုင်မာရမယ်** — URL က public ဖြစ်လို့ login ကပဲ တံခါးခံတယ်။
    `certs/admin.pass` ကို ဖတ်ပြီး လိုအပ်ရင် ပြောင်း (server run ရင် `--admin-pass` နဲ့)။
-   ပိုလုံခြုံချင်ရင် Cloudflare Zero Trust → Access → Application နဲ့ email OTP ထပ်ခံနိုင်တယ်။
+   ပိုလုံခြုံချင်ရင် `--access you@example.com` နဲ့ Zero Trust Access app ဖန်တီးပါ — URL ဖွင့်တာနဲ့
+   email → one-time PIN ခံမယ်၊ ပြီးမှ admin password ခံမယ် (API token permission:
+   **Access: Apps and Policies → Edit**)။
+
+**Stream မပြတ်အောင်** — Cloudflare/မိုဘိုင်း network က long-lived MJPEG ကို ဖြတ်တတ်လို့
+- server က ပုံအသစ်မရှိရင် ၅ စက္ကန့်တစ်ခါ နောက်ဆုံးပုံကို ပြန်ပို့ (heartbeat — proxy idle timeout မဖြစ်)
+- viewer က `/live` ပြတ်ရင် (error / ၁၂ စက္ကန့် frame မလာ) အလိုလို ပြန် connect (0.7→6s backoff)၊
+  screen ပြန်ပေါ်ချိန်/online ပြန်ဖြစ်ချိန်လည်း ပြန်ချိတ်
 
 **စစ်ဆေးရန်**
 
 ```bash
-launchctl list | grep mhtcam            # နှစ်ခု ပေါ်နေရမယ်
+launchctl list | grep mhtcam            # သုံးခု ပေါ်နေရမယ် (server / tunnel / awake)
+./deploy/setup-mac-tunnel.sh --status   # တစ်ချက်တည်း စစ်
 tail -f /tmp/mhtcam-server.log          # server log
 tail -f /tmp/mhtcam-tunnel.log          # tunnel log
 curl -I https://cam.example.com/login   # အပြင်ကနေ 200/302 ရရမယ်

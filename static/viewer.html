@@ -158,6 +158,13 @@ body::after{
   color:#e6dffb;font-size:12.5px;line-height:1.7;background:radial-gradient(circle at 50% 40%,rgba(139,109,255,.35),rgba(20,16,40,.92))
 }
 .view.offline .hint{display:grid}
+.view .retry{
+  position:absolute;inset:0;display:none;place-items:center;text-align:center;padding:22px;
+  color:#e6dffb;font-size:12.5px;line-height:1.7;background:rgba(20,16,40,.72);
+  backdrop-filter:blur(2px)
+}
+.view.stall .retry{display:grid}
+.view.stall .hint{display:none}
 .view .live{
   position:absolute;left:12px;top:12px;display:none;align-items:center;gap:6px;
   background:rgba(255,255,255,.9);color:#2b2340;border-radius:999px;padding:4px 10px;font-size:10.5px;font-weight:800;letter-spacing:.8px
@@ -299,6 +306,7 @@ section h2 span{font-size:11.5px;color:var(--faint);font-weight:600;letter-spaci
   .wtile .wmsg{position:absolute;inset:0;display:none;align-items:center;justify-content:center;
     color:#cfc7e8;font-size:12px;pointer-events:none}
   .wtile.off .wmsg{display:flex}
+  .wtile.stall .wmsg{display:flex}
   .wtile .wlab{position:absolute;left:9px;right:9px;bottom:8px;display:flex;align-items:center;gap:6px;
     font-size:11.5px;font-weight:700;color:#fff;text-shadow:0 1px 8px rgba(0,0,0,.85);pointer-events:none;
     min-width:0}
@@ -431,6 +439,7 @@ section h2 span{font-size:11.5px;color:var(--faint);font-weight:600;letter-spaci
 
     <div class="view offline" id="view">
       <img id="feed" alt="">
+      <div class="retry" id="feedRetry">⟳ stream ပြန်ချိတ်နေသည်…</div>
       <div class="live"><i></i>LIVE</div>
       <div class="motionflag">● MOTION</div>
       <div class="recflag" id="recFlag">● REC</div>
@@ -501,6 +510,53 @@ section h2 span{font-size:11.5px;color:var(--faint);font-weight:600;letter-spaci
 
   function postConfig(q) {
     return fetch('/config?' + q, { method: 'POST', cache: 'no-store' }).catch(function () {});
+  }
+
+  // ---------- live stream + auto reconnect ----------
+  // Cloudflare tunnel / မိုဘိုင်း network က long-lived MJPEG ကို ဖြတ်တတ်တယ်။
+  // img error ဖြစ်ရင် (ဒါမှမဟုတ် ၁၂ စက္ကန့်အတွင်း frame မလာရင်) ts အသစ်နဲ့ ပြန် connect လုပ်တယ်။
+  function liveStream(img, id, onState) {
+    var gen = 0, retry = 0, timer = null, guard = null, connectedAt = 0, stopped = false;
+    function connect() {
+      if (stopped) return;
+      clearTimeout(timer); clearInterval(guard);
+      gen++;
+      connectedAt = Date.now();
+      img.src = '/live?id=' + encodeURIComponent(id) + '&ts=' + Date.now() + '-' + gen;
+      if (onState) onState('connecting');
+      guard = setInterval(function () {
+        if (stopped) return;
+        if (img.naturalWidth > 0) {          // frame ရောက်ပြီ
+          clearInterval(guard); retry = 0;
+          if (onState) onState('live');
+          return;
+        }
+        if (Date.now() - connectedAt > 12000) connect();   // နေမနေ ပြန်စမ်း
+      }, 1500);
+    }
+    function onError() {
+      if (stopped || Date.now() - connectedAt < 1200) return;   // src ပြောင်းလို့ abort ဖြစ်တာ လွှတ်
+      clearInterval(guard);
+      var wait = Math.min(6000, 700 * Math.pow(1.7, retry++));
+      if (onState) onState('retry');
+      clearTimeout(timer);
+      timer = setTimeout(connect, wait);
+    }
+    function onLoad() { retry = 0; if (onState) onState('live'); }
+    img.addEventListener('error', onError);
+    img.addEventListener('load', onLoad);
+    connect();
+    return {
+      set: function (newId) { if (newId === id) return; id = newId; retry = 0; connect(); },
+      reconnect: function () { retry = 0; connect(); },
+      stop: function () { stopped = true; clearTimeout(timer); clearInterval(guard); }
+    };
+  }
+
+  var feedStream = null;
+  function feedState(state) {
+    if (state === 'live') view.classList.remove('stall');
+    else if (state === 'retry') view.classList.add('stall');
   }
 
   // ---------- sound ----------
@@ -606,7 +662,8 @@ section h2 span{font-size:11.5px;color:var(--faint);font-weight:600;letter-spaci
 
     if (streamId !== d.id) {
       streamId = d.id;
-      feed.src = '/live?id=' + encodeURIComponent(d.id) + '&ts=' + Date.now();
+      if (!feedStream) feedStream = liveStream(feed, d.id, feedState);
+      else feedStream.set(d.id);
       snapBtn.href = '/snapshot?id=' + encodeURIComponent(d.id);
     }
     snapBtn.download = d.id + '-' + new Date().toISOString().replace(/[:.]/g, '-') + '.jpg';
@@ -1073,6 +1130,7 @@ section h2 span{font-size:11.5px;color:var(--faint);font-weight:600;letter-spaci
     if (ids !== wallIds) {
       wallIds = ids;
       wallCount.textContent = cams.length ? '(' + cams.length + ')' : '';
+      stopWallStreams();
       wallTiles = {};
       if (!cams.length) {
         wall.innerHTML = '<div class="rempty" style="grid-column:1/-1">camera မရှိသေးပါ — WiFi စကင်မယ် ကိုနှိပ်ပါ</div>';
@@ -1091,7 +1149,12 @@ section h2 span{font-size:11.5px;color:var(--faint);font-weight:600;letter-spaci
           (c.room ? '<span class="wroom">' + esc(c.room) + '</span>' : '') +
           '<span class="wmv">● MOTION</span></div>';
         var img = t.querySelector('img');
-        img.src = '/live?id=' + encodeURIComponent(c.id) + '&ts=' + Date.now();
+        var msg = t.querySelector('.wmsg');
+        t._stream = liveStream(img, c.id, function (state) {
+          t.classList.toggle('stall', state === 'retry');
+          if (state === 'retry') msg.textContent = '⟳ ပြန်ချိတ်နေသည်…';
+          else if (state === 'live') msg.textContent = 'stream မလာသေးပါ';
+        });
         t.querySelector('.wname').textContent = c.name || c.ip;
         t.querySelector('.wsnap').addEventListener('click', function (ev) { ev.stopPropagation(); });
         t.addEventListener('click', function () { pickCam(c.id); });
@@ -1104,6 +1167,13 @@ section h2 span{font-size:11.5px;color:var(--faint);font-weight:600;letter-spaci
       if (t) t.classList.toggle('off', !c.online);
     });
     updateWallLive();
+  }
+
+  function stopWallStreams() {
+    Object.keys(wallTiles).forEach(function (id) {
+      var t = wallTiles[id];
+      if (t && t._stream) { t._stream.stop(); t._stream = null; }
+    });
   }
 
   function updateWallLive() {
@@ -1129,7 +1199,7 @@ section h2 span{font-size:11.5px;color:var(--faint);font-weight:600;letter-spaci
     wallSec.style.display = wallOpen ? 'block' : 'none';
     wallBtn.classList.toggle('primary', wallOpen);
     try { localStorage.setItem('mhtcam.wall', wallOpen ? '1' : '0'); } catch (e) {}
-    wallIds = ''; wallTiles = {};
+    wallIds = ''; stopWallStreams(); wallTiles = {};
     if (wallOpen) {
       wallCols();
       renderWall(lastCams);
@@ -1150,6 +1220,26 @@ section h2 span{font-size:11.5px;color:var(--faint);font-weight:600;letter-spaci
   });
   window.addEventListener('resize', function () { if (wallOpen) wallCols(); });
   if (wallOpen) setWall(true);
+
+  // ဖုန်း screen ပိတ်ထားလို့ stream ရပ်သွားရင် ပြန်ပေါ်ချိန် အလိုလို ပြန်ချိတ်
+  var hiddenAt = 0;
+  document.addEventListener('visibilitychange', function () {
+    if (document.hidden) { hiddenAt = Date.now(); return; }
+    if (!hiddenAt || Date.now() - hiddenAt < 15000) return;
+    hiddenAt = 0;
+    if (feedStream) feedStream.reconnect();
+    Object.keys(wallTiles).forEach(function (id) {
+      var t = wallTiles[id];
+      if (t && t._stream) t._stream.reconnect();
+    });
+  });
+  window.addEventListener('online', function () {
+    if (feedStream) feedStream.reconnect();
+    Object.keys(wallTiles).forEach(function (id) {
+      var t = wallTiles[id];
+      if (t && t._stream) t._stream.reconnect();
+    });
+  });
 
   async function pollCctv() {
     try {
